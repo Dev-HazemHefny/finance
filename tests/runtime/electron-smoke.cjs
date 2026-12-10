@@ -26,7 +26,11 @@ async function startVite() {
       server.close((error) => error ? reject(error) : resolve('http://127.0.0.1:' + port));
     });
   });
-  const child = spawn(process.execPath, [path.join(project, 'node_modules/vite/bin/vite.js')], {
+  const port = new URL(devOrigin).port;
+  const child = spawn(process.execPath, [
+    path.join(project, 'node_modules/vite/bin/vite.js'),
+    '--host', '127.0.0.1', '--port', port, '--strictPort',
+  ], {
     cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
   let output = '';
@@ -34,13 +38,9 @@ async function startVite() {
   try {
     const deadline = Date.now() + 45000;
     while (Date.now() < deadline && child.exitCode === null) {
-      if (/Local:/.test(output)) {
-        try {
-          const response = await fetch(devOrigin, { signal: AbortSignal.timeout(3000) });
-          if (response.ok) return child;
-        } catch (error) {
-          if (error.name !== 'TimeoutError' && error.name !== 'TypeError') throw error;
-        }
+      const cleanOutput = output.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '');
+      if (/Local:/i.test(cleanOutput)) {
+        return child;
       }
       await delay(200);
     }
@@ -191,7 +191,7 @@ function verifyFile(profile) {
     assert.equal(db.prepare('SELECT COUNT(*) FROM users').pluck().get(), 1);
     assert.equal(db.prepare('SELECT COUNT(*) FROM roles').pluck().get(), 5);
     assert.equal(db.prepare('SELECT COUNT(*) FROM audit_logs').pluck().get(), 1);
-    assert.equal(db.prepare('SELECT COUNT(*) FROM schema_migrations').pluck().get(), 2);
+    assert.equal(db.prepare('SELECT COUNT(*) FROM schema_migrations').pluck().get(), 3);
     assert.equal(db.pragma('integrity_check', { simple: true }), 'ok');
     assert.deepEqual(db.pragma('foreign_key_check'), []);
   } finally {

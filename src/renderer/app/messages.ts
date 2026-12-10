@@ -1,6 +1,7 @@
 ﻿export const messages = {
   en: {
     app: 'Financial Accounting', dashboard: 'Dashboard', preferences: 'Preferences',
+    accounts: 'Chart of Accounts', periods: 'Fiscal Periods', journals: 'Journal Entries', integrity: 'Integrity',
     overview: 'Financial overview', setup: 'First-run setup',
     setupHelp: 'Create the first administrator and company profile.',
     signInHelp: 'Sign in to continue', username: 'Username', password: 'Password',
@@ -16,6 +17,7 @@
   },
   ar: {
     app: 'المحاسبة المالية', dashboard: 'لوحة التحكم', preferences: 'التفضيلات',
+    accounts: 'شجرة الحسابات', periods: 'الفترات المالية', journals: 'قيود اليومية', integrity: 'سلامة البيانات',
     overview: 'نظرة عامة مالية', setup: 'الإعداد الأولي',
     setupHelp: 'أنشئ حساب المسؤول الأول وملف الشركة.',
     signInHelp: 'سجّل الدخول للمتابعة', username: 'اسم المستخدم', password: 'كلمة المرور',

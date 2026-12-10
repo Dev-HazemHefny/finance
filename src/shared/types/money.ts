@@ -27,6 +27,7 @@ export interface Money {
   lessThan(other: Money): boolean;
   lessThanOrEqual(other: Money): boolean;
   toMajorUnits(): number; // e.g. 10050 -> 100.50 (for display only)
+  toMinorUnitsString(): string;
   toString(): string;
   format(options?: Intl.NumberFormatOptions): string;
 }
@@ -41,12 +42,34 @@ export interface MoneyResult<T> {
 }
 
 export const MAX_SAFE_MONEY_AMOUNT = Number.MAX_SAFE_INTEGER;
+export const MAX_ACCOUNTING_LINE_AMOUNT = 1_000_000_000_000_000;
+export const MAX_ACCOUNTING_AGGREGATE_AMOUNT = MAX_SAFE_MONEY_AMOUNT;
+
+const CURRENCY_PRECISION: Readonly<Record<CurrencyCode, number>> = {
+  EGP: 2,
+  USD: 2,
+  EUR: 2,
+  GBP: 2,
+};
+
+function assertCurrency(currency: CurrencyCode): void {
+  if (!(currency in CURRENCY_PRECISION)) {
+    throw new Error(`Unsupported currency: ${currency}`);
+  }
+}
+
+function assertSafeMinorUnits(amount: bigint): void {
+  if (amount > BigInt(MAX_SAFE_MONEY_AMOUNT) || amount < -BigInt(MAX_SAFE_MONEY_AMOUNT)) {
+    throw new Error(`Money amount exceeds safe integer range`);
+  }
+}
 
 /**
  * Create a Money value object from minor units.
  * Throws if amount is not a finite integer or exceeds safe integer range.
  */
 export function createMoney(amount: number, currency: CurrencyCode): Money {
+  assertCurrency(currency);
   if (!Number.isFinite(amount)) {
     throw new Error(`Money amount must be a finite number, got ${amount}`);
   }
@@ -56,6 +79,7 @@ export function createMoney(amount: number, currency: CurrencyCode): Money {
   if (Math.abs(amount) > MAX_SAFE_MONEY_AMOUNT) {
     throw new Error(`Money amount ${amount} exceeds safe integer range`);
   }
+  const minorUnits = BigInt(amount);
 
   const isZero = amount === 0;
   const isPositive = amount > 0;
@@ -73,7 +97,9 @@ export function createMoney(amount: number, currency: CurrencyCode): Money {
           `Cannot add money with different currencies: ${this.currency} and ${other.currency}`,
         );
       }
-      return createMoney(this.amount + other.amount, this.currency);
+      const result = minorUnits + BigInt(other.amount);
+      assertSafeMinorUnits(result);
+      return createMoney(Number(result), this.currency);
     },
     subtract(other: Money): Money {
       if (this.currency !== other.currency) {
@@ -81,13 +107,19 @@ export function createMoney(amount: number, currency: CurrencyCode): Money {
           `Cannot subtract money with different currencies: ${this.currency} and ${other.currency}`,
         );
       }
-      return createMoney(this.amount - other.amount, this.currency);
+      const result = minorUnits - BigInt(other.amount);
+      assertSafeMinorUnits(result);
+      return createMoney(Number(result), this.currency);
     },
     negate(): Money {
-      return createMoney(-this.amount, this.currency);
+      const result = -minorUnits;
+      assertSafeMinorUnits(result);
+      return createMoney(Number(result), this.currency);
     },
     abs(): Money {
-      return createMoney(Math.abs(this.amount), this.currency);
+      const result = minorUnits < 0n ? -minorUnits : minorUnits;
+      assertSafeMinorUnits(result);
+      return createMoney(Number(result), this.currency);
     },
     equals(other: Money): boolean {
       return this.currency === other.currency && this.amount === other.amount;
@@ -125,22 +157,26 @@ export function createMoney(amount: number, currency: CurrencyCode): Money {
       return this.amount <= other.amount;
     },
     toMajorUnits(): number {
-      // Default: 2 decimal places. Extensible via currency precision config.
-      return this.amount / 100;
+      return this.amount / (10 ** CURRENCY_PRECISION[this.currency]);
+    },
+    toMinorUnitsString(): string {
+      return minorUnits.toString();
     },
     toString(): string {
       const sign = this.amount < 0 ? '-' : '';
       const abs = Math.abs(this.amount);
-      const major = Math.floor(abs / 100);
-      const minor = abs % 100;
-      return `${sign}${major}.${String(minor).padStart(2, '0')} ${this.currency}`;
+      const precision = CURRENCY_PRECISION[this.currency];
+      const divisor = 10 ** precision;
+      const major = Math.floor(abs / divisor);
+      const minor = abs % divisor;
+      return `${sign}${major}.${String(minor).padStart(precision, '0')} ${this.currency}`;
     },
     format(options?: Intl.NumberFormatOptions): string {
       return new Intl.NumberFormat('en-EG', {
         style: 'currency',
         currency: this.currency,
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
+        minimumFractionDigits: CURRENCY_PRECISION[this.currency],
+        maximumFractionDigits: CURRENCY_PRECISION[this.currency],
         ...options,
       }).format(this.toMajorUnits());
     },
@@ -148,27 +184,68 @@ export function createMoney(amount: number, currency: CurrencyCode): Money {
 }
 
 /**
- * Create a Money value object from a displayed major-units value (e.g. 100.50).
- * Converts to minor units with explicit rounding (half away from zero).
- * Does NOT silently truncate.
+ * Parse an exact decimal string. Arabic digits and separators are normalized.
+ * Excess precision is rejected rather than rounded.
+ */
+export function parseMoney(value: string, currency: CurrencyCode): Money {
+  assertCurrency(currency);
+  const normalized = value.trim()
+    .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
+    .replace(/[٫,]/g, '.');
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)) {
+    throw new Error(`Invalid monetary decimal value: ${value}`);
+  }
+  const negative = normalized.startsWith('-');
+  const unsigned = normalized.replace(/^[+-]/, '');
+  const [wholePart = '0', fractionPart = ''] = unsigned.split('.');
+  const precision = CURRENCY_PRECISION[currency];
+  if (fractionPart.length > precision) {
+    throw new Error(`Money value exceeds ${currency} precision`);
+  }
+  const minorUnits = BigInt(`${wholePart || '0'}${fractionPart.padEnd(precision, '0')}`) * (negative ? -1n : 1n);
+  assertSafeMinorUnits(minorUnits);
+  return createMoney(Number(minorUnits), currency);
+}
+
+/**
+ * Convert a number only after its canonical decimal representation has been
+ * validated. This is intentionally not a general floating-point conversion.
  */
 export function moneyFromMajorUnits(value: number, currency: CurrencyCode): Money {
   if (!Number.isFinite(value)) {
     throw new Error(`Money value must be finite, got ${value}`);
   }
-  const [coefficient, exponent = '0'] = Math.abs(value).toString().split('e');
-  const shifted = Number(`${coefficient}e${Number(exponent) + 2}`);
-  const minor = Math.sign(value) * Math.round(shifted);
-  return createMoney(minor, currency);
+  return parseMoney(value.toString(), currency);
 }
 
 export function moneyZero(currency: CurrencyCode): Money {
   return createMoney(0, currency);
 }
 
+export interface SerializedMoney {
+  readonly amount: string;
+  readonly currency: CurrencyCode;
+}
+
+export function serializeMoney(money: Money): SerializedMoney {
+  return { amount: money.toMinorUnitsString(), currency: money.currency };
+}
+
+export function deserializeMoney(serialized: SerializedMoney): Money {
+  if (!/^-?\d+$/.test(serialized.amount)) {
+    throw new Error('Invalid serialized money amount');
+  }
+  return createMoney(Number(serialized.amount), serialized.currency);
+}
+
 export default {
   createMoney,
+  parseMoney,
   moneyFromMajorUnits,
   moneyZero,
+  serializeMoney,
+  deserializeMoney,
   MAX_SAFE_MONEY_AMOUNT,
+  MAX_ACCOUNTING_LINE_AMOUNT,
+  MAX_ACCOUNTING_AGGREGATE_AMOUNT,
 };

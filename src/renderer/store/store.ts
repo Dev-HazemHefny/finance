@@ -4,12 +4,14 @@ import type { LoginResponse } from '@shared/contracts/types';
 
 interface AppState {
   user: LoginResponse['user'] | null;
+  permissions: string[];
   locale: 'ar' | 'en';
   theme: 'light' | 'dark';
 }
 
 const initialState: AppState = {
   user: null,
+  permissions: [],
   locale: 'en',
   theme: 'light',
 };
@@ -21,6 +23,9 @@ const appSlice = createSlice({
     setUser(state, action: PayloadAction<AppState['user']>) {
       state.user = action.payload;
     },
+    setPermissions(state, action: PayloadAction<string[]>) {
+      state.permissions = action.payload;
+    },
     setLocale(state, action: PayloadAction<'ar' | 'en'>) {
       state.locale = action.payload;
     },
@@ -30,7 +35,7 @@ const appSlice = createSlice({
   },
 });
 
-export const { setLocale, setTheme, setUser } = appSlice.actions;
+export const { setLocale, setPermissions, setTheme, setUser } = appSlice.actions;
 export const store = configureStore({
   reducer: {
     app: appSlice.reducer,

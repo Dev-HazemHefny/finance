@@ -77,12 +77,12 @@ export const AccountCreateSchema = z.object({
   nameEn: NonEmptyString,
   parentId: z.string().optional(),
   accountType: z.enum(['assets', 'liabilities', 'equity', 'revenue', 'expenses']),
-  subtype: z.string().optional(),
+  subtype: z.string().trim().min(1),
   normalBalance: z.enum(['debit', 'credit']),
   description: z.string().optional(),
-  level: z.coerce.number().int().min(0),
   isPosting: z.coerce.boolean().default(true),
   isControlAccount: z.coerce.boolean().default(false),
+  controlAccountCategory: z.enum(['accounts_receivable', 'accounts_payable']).optional(),
   isActive: z.coerce.boolean().default(true),
   reportGroupId: z.string().optional(),
 });
@@ -95,15 +95,25 @@ export const AccountUpdateSchema = z.object({
     nameEn: NonEmptyString.optional(),
     parentId: z.string().optional().nullable(),
     accountType: z.enum(['assets', 'liabilities', 'equity', 'revenue', 'expenses']).optional(),
+    subtype: z.string().optional(),
     normalBalance: z.enum(['debit', 'credit']).optional(),
+    description: z.string().optional(),
     isPosting: z.coerce.boolean().optional(),
     isControlAccount: z.coerce.boolean().optional(),
+    controlAccountCategory: z.enum(['accounts_receivable', 'accounts_payable']).optional().nullable(),
     isActive: z.coerce.boolean().optional(),
+    reportGroupId: z.string().optional().nullable(),
   }),
 });
 
 export const AccountDeactivateSchema = z.object({
   id: NonEmptyString,
+});
+
+export const AccountListSchema = ListRequestSchema.extend({
+  accountType: z.enum(['assets', 'liabilities', 'equity', 'revenue', 'expenses']).optional(),
+  active: z.coerce.boolean().optional(),
+  posting: z.coerce.boolean().optional(),
 });
 
 /** Fiscal years & periods */
@@ -113,8 +123,24 @@ export const FiscalYearCreateSchema = z.object({
   endDate: DateString,
 });
 
+export const FiscalYearUpdateSchema = z.object({
+  id: NonEmptyString,
+  name: NonEmptyString.optional(),
+  startDate: DateString.optional(),
+  endDate: DateString.optional(),
+});
+
 export const FiscalPeriodIdSchema = z.object({
   id: NonEmptyString,
+});
+
+export const FiscalPeriodGenerateSchema = z.object({
+  fiscalYearId: NonEmptyString,
+});
+
+export const FiscalPeriodActionSchema = z.object({
+  id: NonEmptyString,
+  reason: z.string().trim().min(1).optional(),
 });
 
 /** Journal entry line */
@@ -131,7 +157,7 @@ export const JournalEntryLineInputSchema = z.object({
 
 export const JournalEntryDraftInputSchema = z.object({
   entryDate: DateString,
-  postingDate: DateString,
+  accountingEffectiveDate: DateString,
   fiscalYearId: NonEmptyString,
   fiscalPeriodId: NonEmptyString,
   entryType: z.enum([
@@ -140,7 +166,7 @@ export const JournalEntryDraftInputSchema = z.object({
   ]),
   referenceNumber: z.string().optional(),
   description: z.string().optional(),
-  lines: z.array(JournalEntryLineInputSchema).min(2, 'At least two lines are required'),
+  lines: z.array(JournalEntryLineInputSchema),
 });
 
 export const JournalEntryCreateRequestSchema = z.object({
@@ -149,6 +175,39 @@ export const JournalEntryCreateRequestSchema = z.object({
 
 export const JournalEntryIdSchema = z.object({
   id: NonEmptyString,
+});
+
+export const JournalEntryListSchema = ListRequestSchema.extend({
+  status: z.enum(['draft', 'approved', 'posted', 'reversed']).optional(),
+  entryType: z.enum([
+    'general', 'opening', 'sales', 'purchase', 'receipt', 'payment',
+    'adjustment', 'transfer', 'closing', 'reversal',
+  ]).optional(),
+  fromDate: DateString.optional(),
+  toDate: DateString.optional(),
+});
+
+export const JournalEntryPostSchema = z.object({
+  id: NonEmptyString,
+  expectedVersion: z.number().int().positive().optional(),
+  idempotencyKey: z.string().min(1).max(128).optional(),
+});
+
+export const JournalEntryReverseSchema = z.object({
+  id: NonEmptyString,
+  effectiveDate: DateString,
+  reason: NonEmptyString.max(500),
+  idempotencyKey: z.string().min(1).max(128).optional(),
+});
+
+export const AccountingSettingSetSchema = z.object({
+  key: z.enum([
+    'journal.approval_required',
+    'journal.segregation_of_duties',
+    'journal.number_format',
+    'accounting.base_currency',
+  ]),
+  value: z.string().trim().min(1).max(128),
 });
 
 /** General ledger query */

@@ -11,13 +11,14 @@
 
 Playwright launches actual Electron desktop processes. It uses a newly generated temporary user-data directory and removes it after both launches close. Jest integration tests use separate temporary SQLite files. IPC integration replaces the Electron transport while running the actual registration, schemas, permission lookups and handlers. The desktop smoke exercises the actual transport.
 
-Future accounting tests cover journal balance, posted immutability, reversal, period closure, and statement reconciliation.
+Phase 2 tests cover exact Money parsing/serialization, migration upgrade and SQL constraints, account hierarchy and immutable postings, fiscal-period overlap and locking, atomic posting, duplicate idempotency, reversal preservation, and the deterministic capital/revenue/rent/utilities regression.
 
 ## Verification on 10 December 2026
 
 - Windows 10 x64 build 19045, Node 24.12.0, npm 11.21.3, Electron 44.12.2 and SQLite 3.54.1 through better-sqlite3 13.2.0.
 - Fresh lockfile-driven installation passed in an empty directory without compiled files. Strict TypeScript, ESLint, and the Main, Preload and Renderer builds passed.
 - Five Jest suites and 19 tests passed. The renderer tests cover loading, startup failure and retry. Database tests preserve existing company settings and journal lines across a versioned upgrade and reconnection.
+- Phase 2 currently has six Jest suites and 23 tests, including direct SQL-level accounting enforcement and the mandatory accounting regression.
 - Desktop smoke passed for Vite development, source production, the unpacked application and the executable extracted from the NSIS payload. Each smoke runs the application twice against the same temporary database, checks the real Context Bridge, and verifies denial of an IPC call from a second window.
 - The x64 NSIS build completed. Its application matched the unpacked executable by SHA-256, and the packaged migrations matched the source files. Installer UI, installation, uninstall and upgrade flows were not exercised.
 - The production dependency audit reported zero advisories. The full audit reported 36 moderate findings and one high finding in the development tooling tree. The high finding is in the transitive `tar` package used by build tools.

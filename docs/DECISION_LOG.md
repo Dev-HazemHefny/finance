@@ -8,6 +8,11 @@
 | First-run setup | Prevents an application with no active administrator. |
 | Separate immutable postings | Preserves an auditable accounting history. |
 | EGP default, 2-decimal convention | Matches the requested initial release while retaining configuration points. |
+| Migration 0003 rebuilds journal headers | Removes the unconditional header balance check so drafts may be unbalanced while preserving valid existing rows. |
+| Database triggers plus application services | SQL protects direct operations; services own authorization, domain rules, numbering, idempotency and audit sequencing. |
+| Exact decimal strings with integer storage | Avoids floating-point precision loss and provides an explicit IPC serialization contract. |
+| Reversal is a separate posted entry | Preserves immutable historical records and makes reversal effects effective from its own period. |
+| Append-only local audit | Provides durable application-level history without claiming OS-level tamper evidence. |
 
 ## Phase 1 stabilization decisions
 

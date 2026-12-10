@@ -84,7 +84,9 @@ it('unions live permissions from multiple roles, rejects writes and invalidates 
   expect(request('users:create', member)).toMatchObject({ ok: true, data: { roleIds: [first, second] } });
   request('auth:logout');
   expect(request('auth:login', member)).toMatchObject({ ok: true });
-  expect(request('auth:me')).toMatchObject({ data: { permissions: ['reports.view', 'users.view'] } });
+  expect(request('auth:me')).toMatchObject({
+    data: { permissions: expect.arrayContaining(['reports.view', 'users.view', 'accounts.view', 'journal_entries.view']) },
+  });
   const list = request('users:list', {});
   expect(list).toMatchObject({ ok: true, data: { total: 2 } });
   expect(JSON.stringify(list)).not.toMatch(/password|salt/);

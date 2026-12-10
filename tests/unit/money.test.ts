@@ -1,4 +1,11 @@
-import { createMoney, moneyZero, moneyFromMajorUnits } from '../../src/shared/types/money';
+import {
+  createMoney,
+  deserializeMoney,
+  moneyFromMajorUnits,
+  moneyZero,
+  parseMoney,
+  serializeMoney,
+} from '../../src/shared/types/money';
 
 describe('Money value object', () => {
   it('adds and subtracts integer minor units', () => {
@@ -19,13 +26,26 @@ describe('Money value object', () => {
   it('creates zero money', () => {
     expect(moneyZero('EGP').isZero).toBe(true);
   });
-  it('rounds half minor units away from zero', () => {
-    expect(moneyFromMajorUnits(1.005, 'EGP').amount).toBe(101);
-    expect(moneyFromMajorUnits(-1.005, 'EGP').amount).toBe(-101);
-    expect(moneyFromMajorUnits(4e-7, 'EGP').isZero).toBe(true);
+  it('parses exact decimal and Arabic numeric input', () => {
+    expect(parseMoney('100.50', 'EGP').amount).toBe(10050);
+    expect(parseMoney('١٠٠٫٥٠', 'EGP').amount).toBe(10050);
+    expect(parseMoney('-0.01', 'EGP').amount).toBe(-1);
+  });
+
+  it('rejects excess precision instead of silently rounding', () => {
+    expect(() => parseMoney('1.005', 'EGP')).toThrow(/precision/i);
+    expect(() => moneyFromMajorUnits(1.005, 'EGP')).toThrow(/precision/i);
+    expect(() => parseMoney('NaN', 'EGP')).toThrow(/invalid/i);
+    expect(() => parseMoney('Infinity', 'EGP')).toThrow(/invalid/i);
   });
 
   it('rejects overflow during arithmetic', () => {
     expect(() => createMoney(Number.MAX_SAFE_INTEGER, 'EGP').add(createMoney(1, 'EGP'))).toThrow();
+  });
+
+  it('serializes minor units exactly across IPC boundaries', () => {
+    const serialized = serializeMoney(parseMoney('90071992547409.91', 'EGP'));
+    expect(serialized).toEqual({ amount: '9007199254740991', currency: 'EGP' });
+    expect(deserializeMoney(serialized).amount).toBe(9007199254740991);
   });
 });

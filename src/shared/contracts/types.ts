@@ -90,6 +90,41 @@ export interface AccountTreeResponse {
   accounts: AccountNode[];
 }
 
+export interface AccountCreateRequest {
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  parentId?: string;
+  accountType: Account['accountType'];
+  subtype: string;
+  normalBalance: Account['normalBalance'];
+  description?: string;
+  isPosting: boolean;
+  isControlAccount: boolean;
+  controlAccountCategory?: Account['controlAccountCategory'];
+  isActive: boolean;
+  reportGroupId?: string;
+}
+
+export interface AccountUpdateRequest {
+  id: string;
+  patch: Partial<Omit<AccountCreateRequest, 'code'>> & { code?: string };
+}
+
+export interface AccountListRequest extends ListRequest {
+  accountType?: Account['accountType'];
+  active?: boolean;
+  posting?: boolean;
+}
+
+export interface IntegrityResult {
+  check: string;
+  severity: 'error' | 'warning';
+  affectedEntity: string;
+  description: string;
+  remediation: string;
+}
+
 /** -------------------------------------------------------------------------- */
 /* Journal entry                                                              */
 /* -------------------------------------------------------------------------- */
@@ -116,6 +151,26 @@ export interface JournalEntryPostResponse {
 export interface JournalEntryReverseResponse {
   reversalEntry: JournalEntry;
   originalEntry: JournalEntry;
+}
+
+export interface JournalEntryListRequest extends ListRequest {
+  status?: JournalEntry['status'];
+  entryType?: JournalEntry['entryType'];
+  fromDate?: string;
+  toDate?: string;
+}
+
+export interface JournalEntryPostRequest {
+  id: string;
+  expectedVersion?: number;
+  idempotencyKey?: string;
+}
+
+export interface JournalEntryReverseRequest {
+  id: string;
+  effectiveDate: string;
+  reason: string;
+  idempotencyKey?: string;
 }
 
 /** -------------------------------------------------------------------------- */
@@ -262,24 +317,30 @@ export type IPCContracts = {
   [IPC_CHANNELS.ROLES_LIST]: { req: never; res: Role[] };
   [IPC_CHANNELS.PERMISSIONS_LIST]: { req: never; res: Permission[] };
 
-  [IPC_CHANNELS.ACCOUNTS_LIST]: { req: ListRequest; res: PaginatedResult<Account> };
+  [IPC_CHANNELS.ACCOUNTS_LIST]: { req: AccountListRequest; res: PaginatedResult<Account> };
   [IPC_CHANNELS.ACCOUNTS_GET]: { req: { id: string }; res: Account };
   [IPC_CHANNELS.ACCOUNTS_TREE]: { req: never; res: AccountTreeResponse };
-  [IPC_CHANNELS.ACCOUNTS_CREATE]: { req: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>; res: Account };
-  [IPC_CHANNELS.ACCOUNTS_UPDATE]: { req: { id: string; patch: Partial<Account> }; res: Account };
+  [IPC_CHANNELS.ACCOUNTS_CREATE]: { req: AccountCreateRequest; res: Account };
+  [IPC_CHANNELS.ACCOUNTS_UPDATE]: { req: AccountUpdateRequest; res: Account };
+  [IPC_CHANNELS.ACCOUNTS_DELETE]: { req: { id: string }; res: { ok: boolean } };
   [IPC_CHANNELS.ACCOUNTS_DEACTIVATE]: { req: { id: string }; res: { ok: boolean } };
+  [IPC_CHANNELS.ACCOUNTS_REACTIVATE]: { req: { id: string }; res: { ok: boolean } };
+  [IPC_CHANNELS.ACCOUNTS_TEMPLATE_INIT]: { req: never; res: { created: number } };
 
   [IPC_CHANNELS.FISCAL_YEARS_LIST]: { req: never; res: FiscalYear[] };
   [IPC_CHANNELS.FISCAL_YEARS_GET]: { req: { id: string }; res: FiscalYear };
   [IPC_CHANNELS.FISCAL_YEARS_CREATE]: { req: { name: string; startDate: string; endDate: string }; res: FiscalYear };
+  [IPC_CHANNELS.FISCAL_YEARS_UPDATE]: { req: { id: string; name?: string; startDate?: string; endDate?: string }; res: FiscalYear };
   [IPC_CHANNELS.FISCAL_YEARS_CLOSE]: { req: { id: string }; res: FiscalYear };
   [IPC_CHANNELS.FISCAL_PERIODS_LIST]: { req: { fiscalYearId?: string }; res: FiscalPeriod[] };
+  [IPC_CHANNELS.FISCAL_PERIODS_GENERATE]: { req: { fiscalYearId: string }; res: FiscalPeriod[] };
   [IPC_CHANNELS.FISCAL_PERIODS_OPEN]: { req: { id: string }; res: FiscalPeriod };
-  [IPC_CHANNELS.FISCAL_PERIODS_LOCK]: { req: { id: string }; res: FiscalPeriod };
-  [IPC_CHANNELS.FISCAL_PERIODS_CLOSE]: { req: { id: string }; res: FiscalPeriod };
-  [IPC_CHANNELS.FISCAL_PERIODS_REOPEN]: { req: { id: string }; res: FiscalPeriod };
+  [IPC_CHANNELS.FISCAL_PERIODS_LOCK]: { req: { id: string; reason?: string }; res: FiscalPeriod };
+  [IPC_CHANNELS.FISCAL_PERIODS_CLOSE]: { req: { id: string; reason?: string }; res: FiscalPeriod };
+  [IPC_CHANNELS.FISCAL_PERIODS_REOPEN]: { req: { id: string; reason?: string }; res: FiscalPeriod };
+  [IPC_CHANNELS.FISCAL_PERIODS_UNLOCK]: { req: { id: string; reason?: string }; res: FiscalPeriod };
 
-  [IPC_CHANNELS.JOURNAL_ENTRIES_LIST]: { req: ListRequest; res: PaginatedResult<JournalEntry> };
+  [IPC_CHANNELS.JOURNAL_ENTRIES_LIST]: { req: JournalEntryListRequest; res: PaginatedResult<JournalEntry> };
   [IPC_CHANNELS.JOURNAL_ENTRIES_GET]: { req: { id: string }; res: JournalEntry };
   [IPC_CHANNELS.JOURNAL_ENTRIES_CREATE_DRAFT]: { req: JournalEntryCreateRequest; res: JournalEntryResponse };
   [IPC_CHANNELS.JOURNAL_ENTRIES_UPDATE_DRAFT]: { req: { id: string; entry: JournalEntryDraftInput }; res: JournalEntryResponse };
@@ -287,8 +348,12 @@ export type IPCContracts = {
   [IPC_CHANNELS.JOURNAL_ENTRIES_DUPLICATE]: { req: { id: string }; res: JournalEntryResponse };
   [IPC_CHANNELS.JOURNAL_ENTRIES_VALIDATE]: { req: { id: string }; res: JournalEntryValidateResponse };
   [IPC_CHANNELS.JOURNAL_ENTRIES_APPROVE]: { req: { id: string }; res: JournalEntryResponse };
-  [IPC_CHANNELS.JOURNAL_ENTRIES_POST]: { req: { id: string }; res: JournalEntryPostResponse };
-  [IPC_CHANNELS.JOURNAL_ENTRIES_REVERSE]: { req: { id: string }; res: JournalEntryReverseResponse };
+  [IPC_CHANNELS.JOURNAL_ENTRIES_RETURN_FOR_EDITING]: { req: { id: string }; res: JournalEntryResponse };
+  [IPC_CHANNELS.JOURNAL_ENTRIES_POST]: { req: JournalEntryPostRequest; res: JournalEntryPostResponse };
+  [IPC_CHANNELS.JOURNAL_ENTRIES_REVERSE]: { req: JournalEntryReverseRequest; res: JournalEntryReverseResponse };
+  [IPC_CHANNELS.ACCOUNTING_INTEGRITY_CHECK]: { req: never; res: IntegrityResult[] };
+  [IPC_CHANNELS.ACCOUNTING_SETTINGS_LIST]: { req: never; res: SettingItem[] };
+  [IPC_CHANNELS.ACCOUNTING_SETTINGS_SET]: { req: { key: string; value: string }; res: SettingItem };
 
   [IPC_CHANNELS.GENERAL_LEDGER]: { req: LedgerQueryRequest; res: LedgerQueryResponse };
   [IPC_CHANNELS.TRIAL_BALANCE]: { req: TrialBalanceQueryRequest; res: TrialBalanceQueryResponse };

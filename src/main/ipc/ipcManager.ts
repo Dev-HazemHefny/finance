@@ -3,11 +3,17 @@ import crypto from 'node:crypto';
 import { z, type ZodType } from 'zod';
 import { UserStatus } from '@shared/enums';
 import type { IPCResponseFor, LoginResponse } from '@shared/contracts/types';
-import type { Role, Permission } from '@shared/types';
+import type { Role, Permission, AuditLog } from '@shared/types';
 import { IPC_CHANNELS as channels, type FoundationChannel } from '@shared/contracts/channels';
 import {
   validate, LoginRequestSchema, ListRequestSchema, SettingGetSchema, SettingSetSchema,
   LocaleSchema, ThemeSchema, FirstRunSetupSchema, ChangePasswordSchema, UserCreateSchema,
+  AccountCreateSchema, AccountUpdateSchema, AccountDeactivateSchema, AccountListSchema,
+  FiscalYearCreateSchema, FiscalYearUpdateSchema,
+  FiscalPeriodGenerateSchema, FiscalPeriodActionSchema, JournalEntryCreateRequestSchema,
+  JournalEntryDraftInputSchema, JournalEntryIdSchema, JournalEntryListSchema,
+  JournalEntryPostSchema, JournalEntryReverseSchema,
+  AccountingSettingSetSchema,
 } from '@shared/contracts/schemas';
 import { isTrustedSender } from '../bootstrap/app';
 import { setSession, clearSession, requireSession } from './session';
@@ -16,6 +22,7 @@ import {
 } from '../core/errors/AppError';
 import { getDatabase } from '../core/database/connection';
 import { hashPassword, verifyPassword } from '../core/security/password';
+import { AccountingService } from '../core/accounting/accountingService';
 
 const noPayload = z.undefined();
 const now = () => new Date().toISOString();
@@ -193,5 +200,80 @@ export function registerIpcHandlers(): void {
       ok: integrity === 'ok' && foreignKeys === 1 && violations === 0,
       details: `integrity_check=${integrity}; foreign_keys=${foreignKeys}; violations=${violations}; journal_mode=${journalMode}; busy_timeout=${busyTimeout}`,
     };
+  });
+
+  const accounting = () => new AccountingService(getDatabase());
+
+  register(channels.ACCOUNTS_LIST, AccountListSchema, 'permission:accounts.view', (req) => accounting().listAccounts(req));
+  register(channels.ACCOUNTS_GET, JournalEntryIdSchema, 'permission:accounts.view', ({ id }) => accounting().getAccount(id));
+  register(channels.ACCOUNTS_TREE, noPayload, 'permission:accounts.view', () => ({ accounts: accounting().accountTree() }));
+  register(channels.ACCOUNTS_CREATE, AccountCreateSchema, 'permission:accounts.create', (req) => accounting().createAccount(req));
+  register(channels.ACCOUNTS_UPDATE, AccountUpdateSchema, 'permission:accounts.update', ({ id, patch }) => accounting().updateAccount(id, patch));
+  register(channels.ACCOUNTS_DELETE, JournalEntryIdSchema, 'permission:accounts.delete', ({ id }) => {
+    accounting().deleteAccount(id);
+    return { ok: true };
+  });
+  register(channels.ACCOUNTS_DEACTIVATE, AccountDeactivateSchema, 'permission:accounts.deactivate', ({ id }) => {
+    accounting().setAccountActive(id, false);
+    return { ok: true };
+  });
+  register(channels.ACCOUNTS_REACTIVATE, AccountDeactivateSchema, 'permission:accounts.reactivate', ({ id }) => {
+    accounting().setAccountActive(id, true);
+    return { ok: true };
+  });
+  register(channels.ACCOUNTS_TEMPLATE_INIT, noPayload, 'permission:accounts.create', () => accounting().initializeAccountTemplate());
+
+  register(channels.FISCAL_YEARS_LIST, noPayload, 'permission:fiscal_years.view', () => accounting().listFiscalYears());
+  register(channels.FISCAL_YEARS_GET, JournalEntryIdSchema, 'permission:fiscal_years.view', ({ id }) => accounting().getFiscalYear(id));
+  register(channels.FISCAL_YEARS_CREATE, FiscalYearCreateSchema, 'permission:fiscal_years.create', (req) => accounting().createFiscalYear(req));
+  register(channels.FISCAL_YEARS_UPDATE, FiscalYearUpdateSchema, 'permission:fiscal_years.update', ({ id, ...patch }) => accounting().updateFiscalYear(id, patch));
+  register(channels.FISCAL_PERIODS_LIST, z.object({ fiscalYearId: z.string().optional() }), 'permission:periods.view', ({ fiscalYearId }) => accounting().listFiscalPeriods(fiscalYearId));
+  register(channels.FISCAL_PERIODS_GENERATE, FiscalPeriodGenerateSchema, 'permission:periods.create', ({ fiscalYearId }) => accounting().generateFiscalPeriods(fiscalYearId));
+  register(channels.FISCAL_PERIODS_OPEN, FiscalPeriodActionSchema, 'permission:periods.unlock', (req) => accounting().updatePeriodStatus(req, 'open'));
+  register(channels.FISCAL_PERIODS_LOCK, FiscalPeriodActionSchema, 'permission:periods.lock', (req) => accounting().updatePeriodStatus(req, 'locked'));
+  register(channels.FISCAL_PERIODS_UNLOCK, FiscalPeriodActionSchema, 'permission:periods.unlock', (req) => accounting().updatePeriodStatus(req, 'open'));
+  register(channels.FISCAL_PERIODS_CLOSE, FiscalPeriodActionSchema, 'permission:periods.close', (req) => accounting().updatePeriodStatus(req, 'closed'));
+  register(channels.FISCAL_PERIODS_REOPEN, FiscalPeriodActionSchema, 'permission:periods.reopen', (req) => accounting().updatePeriodStatus(req, 'open'));
+
+  register(channels.JOURNAL_ENTRIES_LIST, JournalEntryListSchema, 'permission:journal_entries.view', (req) => accounting().listJournalEntries(req));
+  register(channels.JOURNAL_ENTRIES_GET, JournalEntryIdSchema, 'permission:journal_entries.view', ({ id }) => accounting().getJournalEntry(id));
+  register(channels.JOURNAL_ENTRIES_CREATE_DRAFT, JournalEntryCreateRequestSchema, 'permission:journal_entries.create', ({ entry }) => ({ entry: accounting().createJournalDraft(entry) }));
+  register(channels.JOURNAL_ENTRIES_UPDATE_DRAFT, z.object({ id: z.string(), entry: JournalEntryDraftInputSchema }), 'permission:journal_entries.update', ({ id, entry }) => ({ entry: accounting().updateJournalDraft(id, entry) }));
+  register(channels.JOURNAL_ENTRIES_DELETE_DRAFT, JournalEntryIdSchema, 'permission:journal_entries.delete', ({ id }) => {
+    accounting().deleteJournalDraft(id);
+    return { ok: true };
+  });
+  register(channels.JOURNAL_ENTRIES_DUPLICATE, JournalEntryIdSchema, 'permission:journal_entries.create', ({ id }) => ({ entry: accounting().duplicateJournalEntry(id) }));
+  register(channels.JOURNAL_ENTRIES_VALIDATE, JournalEntryIdSchema, 'permission:journal_entries.view', ({ id }) => accounting().validateJournalEntry(id));
+  register(channels.JOURNAL_ENTRIES_APPROVE, JournalEntryIdSchema, 'permission:journal_entries.approve', ({ id }) => ({ entry: accounting().approveJournalEntry(id) }));
+  register(channels.JOURNAL_ENTRIES_RETURN_FOR_EDITING, JournalEntryIdSchema, 'permission:journal_entries.return_for_editing', ({ id }) => ({ entry: accounting().returnJournalForEditing(id) }));
+  register(channels.JOURNAL_ENTRIES_POST, JournalEntryPostSchema, 'permission:journal_entries.post', (req) => {
+    const entry = accounting().postJournalEntry(req);
+    return { entry, postedAt: entry.postedAt ?? now() };
+  });
+  register(channels.JOURNAL_ENTRIES_REVERSE, JournalEntryReverseSchema, 'permission:journal_entries.reverse', (req) => {
+    const reversalEntry = accounting().reverseJournalEntry(req);
+    return { reversalEntry, originalEntry: accounting().getJournalEntry(req.id) };
+  });
+  register(channels.ACCOUNTING_INTEGRITY_CHECK, noPayload, 'permission:accounting.integrity.view', () => accounting().integrityCheck());
+  register(channels.ACCOUNTING_SETTINGS_LIST, noPayload, 'permission:accounting.settings.manage', () => accounting().listAccountingSettings());
+  register(channels.ACCOUNTING_SETTINGS_SET, AccountingSettingSetSchema, 'permission:accounting.settings.manage', ({ key, value }) => accounting().updateAccountingSetting(key, value));
+
+  register(channels.AUDIT_LOGS_LIST, ListRequestSchema, 'permission:audit_logs.view', ({ page, pageSize, search, sortDir }) => {
+    const db = getDatabase();
+    const pattern = `%${search ?? ''}%`;
+    const total = db.prepare<[string, string, string], number>(
+      'SELECT COUNT(*) FROM audit_logs WHERE action LIKE ? OR module LIKE ? OR entity_type LIKE ?',
+    ).pluck().get(pattern, pattern, pattern) ?? 0;
+    const rows = db.prepare<[string, string, string, number, number], AuditLog>(`
+      SELECT id, user_id AS userId, action, module, entity_type AS entityType,
+             entity_id AS entityId, previous_values AS previousValues,
+             new_values AS newValues, timestamp, result, ip_address AS ipAddress,
+             reason
+      FROM audit_logs
+      WHERE action LIKE ? OR module LIKE ? OR entity_type LIKE ?
+      ORDER BY timestamp ${sortDir === 'desc' ? 'DESC' : 'ASC'} LIMIT ? OFFSET ?
+    `).all(pattern, pattern, pattern, pageSize, (page - 1) * pageSize);
+    return { data: rows, total, page, pageSize, totalPages: Math.ceil(total / pageSize) };
   });
 }

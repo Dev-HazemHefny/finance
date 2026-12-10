@@ -1,6 +1,6 @@
 ﻿# Financial Accounting System
 
-This is the Phase 1 foundation of an offline-first, single-company Windows desktop accounting application. Electron hosts the React renderer and owns the local SQLite database. The current executable supports first-run administrator setup, login, role-checked foundation IPC, and bilingual preferences. See the [implementation roadmap](docs/IMPLEMENTATION_ROADMAP.md) for accounting scope.
+This is the Phase 2 core accounting implementation of an offline-first, single-company Windows desktop application. Electron hosts the React renderer and owns the local SQLite database. It supports first-run setup, authentication, role-checked IPC, bilingual preferences, chart of accounts, fiscal periods, journal drafts/approval/posting, reversals, audit, and integrity verification.
 
 ## Requirements
 
@@ -66,6 +66,6 @@ The database is `db/accounting.sqlite` under Electron's `userData` directory, no
 
 See [database schema](docs/DATABASE_SCHEMA.md), [security](docs/SECURITY.md), and [testing](docs/TESTING_STRATEGY.md).
 
-## Phase 1 limitations
+## Phase 2 limitations
 
-The supplied verification request, PRD, ERD and repository documentation were available for comparison. The original Master Prompt was unavailable. Non-administrator default roles are assignable and start with empty grants until a permission policy is approved. User administration screens and accounting use cases remain on the roadmap. The Windows x64 application and NSIS payload were verified on Windows 10. Installer UI, installation, upgrade, uninstall and Authenticode signing remain release checks.
+General Ledger, Trial Balance, subsidiary ledgers, customer/supplier management, cash/bank, opening balances, financial statements, fiscal year-end closing, advanced tax, inventory, invoicing, backup UI, and report exports remain deferred. SQLite audit history is application append-only and not tamper-proof against privileged OS users. Installer UI, installation, upgrade, uninstall and Authenticode signing remain release checks.

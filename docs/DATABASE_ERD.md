@@ -12,6 +12,11 @@ erDiagram
   FISCAL_PERIODS ||--o{ JOURNAL_ENTRIES : includes
   JOURNAL_ENTRIES ||--o{ JOURNAL_ENTRY_LINES : contains
   ACCOUNTS ||--o{ JOURNAL_ENTRY_LINES : receives
+  ACCOUNTS ||--o{ ACCOUNT_TEMPLATES : initializes
   CUSTOMERS ||--o{ JOURNAL_ENTRY_LINES : references
   SUPPLIERS ||--o{ JOURNAL_ENTRY_LINES : references
+  JOURNAL_ENTRIES ||--o| JOURNAL_ENTRIES : reverses
+  JOURNAL_ENTRIES ||--o{ ACCOUNTING_IDEMPOTENCY : identifies
+  USERS ||--o{ AUDIT_LOGS : acts
+  FISCAL_YEARS ||--o{ JOURNAL_ENTRY_SEQUENCES : numbers
 ```

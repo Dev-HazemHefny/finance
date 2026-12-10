@@ -2,23 +2,11 @@
 import { BarChart3, Landmark, LogOut, PanelLeft, Settings } from 'lucide-react';
 import { useDispatch, useSelector } from 'react-redux';
 import { Navigate, NavLink, Outlet, Route, Routes } from 'react-router-dom';
-import { IPC_CHANNELS as channels, type FoundationChannel } from '@shared/contracts/channels';
-import type { IPCRequestFor, IPCResponseFor, IPCResponse } from '@shared/contracts/types';
-import { setLocale, setTheme, setUser, type RootState } from '../store/store';
+import { IPC_CHANNELS as channels } from '@shared/contracts/channels';
+import { setLocale, setPermissions, setTheme, setUser, type RootState } from '../store/store';
 import { messages } from './messages';
-
-class RequestError extends Error {
-  constructor(readonly code?: string) { super('Application request failed.'); }
-}
-
-async function invoke<C extends FoundationChannel>(
-  channel: C,
-  ...args: IPCRequestFor<C> extends never ? [] : [payload: IPCRequestFor<C>]
-): Promise<IPCResponseFor<C>> {
-  const response = await window.electronAPI?.invoke<IPCResponse<IPCResponseFor<C>>>(channel, args[0]);
-  if (!response?.ok || response.data === undefined) throw new RequestError(response?.errorCode);
-  return response.data;
-}
+import { invoke, RequestError } from './ipc';
+import { AccountsPage, FiscalPeriodsPage, IntegrityPage, JournalsPage } from '../features/accounting/AccountingPages';
 
 function Feedback({ error, status }: { error?: string; status?: string }) {
   return <>
@@ -35,7 +23,7 @@ function Centered({ children }: { children: ReactNode }) {
 
 export default function App() {
   const dispatch = useDispatch();
-  const { theme, locale, user } = useSelector((state: RootState) => state.app);
+  const { theme, locale, user, permissions } = useSelector((state: RootState) => state.app);
   const copy = messages[locale];
   const [startup, setStartup] = useState<'loading' | 'error' | 'setup' | 'ready'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -60,7 +48,10 @@ export default function App() {
         if (configured) {
           try {
             const session = await invoke(channels.AUTH_ME);
-            if (active) dispatch(setUser(session.user));
+            if (active) {
+              dispatch(setUser(session.user));
+              dispatch(setPermissions(session.permissions));
+            }
           } catch (error) {
             if (!(error instanceof RequestError) || error.code !== 'UNAUTHORIZED') throw error;
           }
@@ -107,6 +98,8 @@ export default function App() {
         })
         : await invoke(channels.AUTH_LOGIN, credentials);
       dispatch(setUser(result.user));
+      const session = await invoke(channels.AUTH_ME);
+      dispatch(setPermissions(session.permissions));
       setStartup('ready');
     }, true);
   }
@@ -144,8 +137,12 @@ export default function App() {
   </Centered>;
 
   const navItems = [
-    { path: '/', label: copy.dashboard, icon: BarChart3 },
-    { path: '/preferences', label: copy.preferences, icon: Settings },
+    { path: '/', label: copy.dashboard, icon: BarChart3, permission: undefined },
+    ...(permissions.includes('accounts.view') ? [{ path: '/accounts', label: copy.accounts, icon: Landmark, permission: 'accounts.view' }] : []),
+    ...(permissions.includes('fiscal_years.view') ? [{ path: '/periods', label: copy.periods, icon: Settings, permission: 'fiscal_years.view' }] : []),
+    ...(permissions.includes('journal_entries.view') ? [{ path: '/journals', label: copy.journals, icon: BarChart3, permission: 'journal_entries.view' }] : []),
+    ...(permissions.includes('accounting.integrity.view') ? [{ path: '/integrity', label: copy.integrity, icon: Settings, permission: 'accounting.integrity.view' }] : []),
+    { path: '/preferences', label: copy.preferences, icon: Settings, permission: undefined },
   ];
 
   return <Routes>
@@ -176,6 +173,7 @@ export default function App() {
             <button type="button" aria-label={copy.signOut} disabled={busy} onClick={() => void run(async () => {
               await invoke(channels.AUTH_LOGOUT);
               dispatch(setUser(null));
+              dispatch(setPermissions([]));
             })} className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800"><LogOut size={18} /></button>
           </header>
           <main className="p-6">
@@ -214,6 +212,10 @@ export default function App() {
         </label>
       </fieldset>
     </>} />
+    <Route path="accounts" element={<AccountsPage locale={locale} />} />
+    <Route path="periods" element={<FiscalPeriodsPage locale={locale} />} />
+    <Route path="journals" element={<JournalsPage locale={locale} />} />
+    <Route path="integrity" element={<IntegrityPage locale={locale} />} />
     <Route path="*" element={<Navigate to="/" replace />} />
     </Route>
   </Routes>;

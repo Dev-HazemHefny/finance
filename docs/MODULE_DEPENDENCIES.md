@@ -5,7 +5,15 @@ flowchart TD
   Foundation --> Auth
   Foundation --> Settings
   Auth --> Accounting
-  Accounting --> Journals
+  Accounting --> Accounts
+  Accounting --> Periods
+  Accounts --> Journals
+  Periods --> Journals
+  Journals --> Posting
+  Posting --> Reversal
+  Posting --> Audit
+  Reversal --> Audit
+  Accounting --> Integrity
   Journals --> Ledger
   Ledger --> Reports
   Customers --> Journals
