@@ -48,6 +48,6 @@
     /* Completeness */
     "skipLibCheck": true
   },
-  "include": ["src/renderer/**/*", "src/preload/**/*", "src/shared/**/*"],
-  "exclude": ["node_modules", "dist", "src/main/**/*", "tests/**/*"]
+  "include": ["tests/renderer/**/*.tsx", "tests/setupTests.ts", "vite.config.mts", "src/renderer/**/*", "src/preload/**/*", "src/shared/**/*"],
+  "exclude": ["node_modules", "dist", "src/main/**/*"]
 }

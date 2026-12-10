@@ -51,7 +51,6 @@ export interface LoginRequest {
 
 export interface LoginResponse {
   user: Omit<User, 'passwordHash' | 'salt'>;
-  token: string;
 }
 
 export interface MeResponse {
@@ -254,10 +253,10 @@ export type IPCContracts = {
   [IPC_CHANNELS.AUTH_ME]: { req: never; res: MeResponse };
   [IPC_CHANNELS.AUTH_CHANGE_PASSWORD]: { req: { oldPassword: string; newPassword: string }; res: { ok: boolean } };
 
-  [IPC_CHANNELS.USERS_LIST]: { req: ListRequest; res: PaginatedResult<User> };
-  [IPC_CHANNELS.USERS_GET]: { req: { id: string }; res: User };
-  [IPC_CHANNELS.USERS_CREATE]: { req: { username: string; email?: string; fullName?: string; password: string; roleIds: string[] }; res: User };
-  [IPC_CHANNELS.USERS_UPDATE]: { req: { id: string; username?: string; email?: string; fullName?: string; status?: string; roleIds?: string[] }; res: User };
+  [IPC_CHANNELS.USERS_LIST]: { req: ListRequest; res: PaginatedResult<Omit<User, 'passwordHash' | 'salt'>> };
+  [IPC_CHANNELS.USERS_GET]: { req: { id: string }; res: Omit<User, 'passwordHash' | 'salt'> };
+  [IPC_CHANNELS.USERS_CREATE]: { req: { username: string; email?: string; fullName?: string; password: string; roleIds: string[] }; res: Omit<User, 'passwordHash' | 'salt'> };
+  [IPC_CHANNELS.USERS_UPDATE]: { req: { id: string; username?: string; email?: string; fullName?: string; status?: string; roleIds?: string[] }; res: Omit<User, 'passwordHash' | 'salt'> };
   [IPC_CHANNELS.USERS_DELETE]: { req: { id: string }; res: { ok: boolean } };
 
   [IPC_CHANNELS.ROLES_LIST]: { req: never; res: Role[] };
@@ -326,6 +325,7 @@ export type IPCContracts = {
   [IPC_CHANNELS.APP_INFO]: { req: never; res: { version: string; platform: string; userDataPath: string } };
   [IPC_CHANNELS.APP_QUIT]: { req: never; res: { ok: boolean } };
   [IPC_CHANNELS.APP_RESTART]: { req: never; res: { ok: boolean } };
+  [IPC_CHANNELS.APP_PREFERENCES]: { req: never; res: { locale: 'en' | 'ar'; theme: 'light' | 'dark' } };
   [IPC_CHANNELS.APP_LOCALE]: { req: { locale: string }; res: { ok: boolean } };
   [IPC_CHANNELS.APP_THEME]: { req: { theme: string }; res: { ok: boolean } };
   [IPC_CHANNELS.DB_INTEGRITY]: { req: never; res: { ok: boolean; details: string } };

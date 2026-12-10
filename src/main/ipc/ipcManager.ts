@@ -1,492 +1,197 @@
-/**
- * IPC handler manager.
- *
- * Registers all Renderer <-> Main process IPC handlers with:
- *   - Zod runtime request validation
- *   - Main-process authorization (permission checks)
- *   - Standardized IPC response envelopes
- *   - Uniform error handling (no internal details leaked to renderer)
- *
- * Only channels listed in IPC_CHANNELS are exposed through the preload
- * context bridge (explicit channel allowlist).
- */
-
-import { ipcMain, IpcMainInvokeEvent, app } from 'electron';
-import crypto from 'crypto';
-import type { ZodType } from 'zod';
-import { IPC_CHANNELS } from '@shared/contracts/channels';
+import { ipcMain, app } from 'electron';
+import crypto from 'node:crypto';
+import { z, type ZodType } from 'zod';
+import { UserStatus } from '@shared/enums';
+import type { IPCResponseFor, LoginResponse } from '@shared/contracts/types';
+import type { Role, Permission } from '@shared/types';
+import { IPC_CHANNELS as channels, type FoundationChannel } from '@shared/contracts/channels';
 import {
-  validate,
-  LoginRequestSchema,
-  ListRequestSchema,
-  SettingGetSchema,
-  SettingSetSchema,
-  LocaleSchema,
-  ThemeSchema,
-  FirstRunSetupSchema,
+  validate, LoginRequestSchema, ListRequestSchema, SettingGetSchema, SettingSetSchema,
+  LocaleSchema, ThemeSchema, FirstRunSetupSchema, ChangePasswordSchema, UserCreateSchema,
 } from '@shared/contracts/schemas';
+import { isTrustedSender } from '../bootstrap/app';
 import { setSession, clearSession, requireSession } from './session';
 import {
-  AppError,
-  ErrorCode,
-  UnauthorizedError,
-  NotFoundError,
-  AlreadyExistsError,
-} from '@main/core/errors/AppError';
-import { getDatabase } from '@main/core/database/connection';
-import { hashPassword, verifyPassword } from '@main/core/security/password';
+  AppError, ErrorCode, UnauthorizedError, ForbiddenError, NotFoundError, AlreadyExistsError, ValidationError,
+} from '../core/errors/AppError';
+import { getDatabase } from '../core/database/connection';
+import { hashPassword, verifyPassword } from '../core/security/password';
 
-export interface HandlerContext {
-  session: ReturnType<typeof requireSession>;
-  event: IpcMainInvokeEvent;
-}
+const noPayload = z.undefined();
+const now = () => new Date().toISOString();
 
-/** Standard success response. */
-function okResponse<T>(data: T): { ok: true; data: T; timestamp: string } {
-  return { ok: true, data, timestamp: new Date().toISOString() };
-}
-
-/** Standard error response. */
-function errorResponse(errorCode: string, message: string, statusCode = 500): { ok: false; error: string; errorCode: string; timestamp: string } {
-  return {
-    ok: false,
-    error: message,
-    errorCode,
-    timestamp: new Date().toISOString(),
-  };
-}
-
-/**
- * Wrap a handler with session authorization and permission checking.
- */
-function withAuth<TReq, TRes>(
-  requiredPermission: string | null,
-  handler: (ctx: HandlerContext, req: TReq) => Promise<TRes> | TRes,
-) {
-  return async (event: IpcMainInvokeEvent, payload: TReq): Promise<unknown> => {
-    let sessionCtx;
-    try {
-      sessionCtx = requireSession();
-    } catch {
-      return errorResponse(ErrorCode.UNAUTHORIZED, 'No authenticated session. Please log in.', 401);
-    }
-
-    if (requiredPermission) {
-      const permissions = sessionCtx.permissions ?? [];
-      if (!permissions.includes(requiredPermission)) {
-        return errorResponse(
-          ErrorCode.FORBIDDEN,
-          `Missing permission: ${requiredPermission}`,
-          403,
-        );
-      }
-    }
-
-    try {
-      const data = await handler({ session: sessionCtx, event }, payload);
-      return okResponse(data);
-    } catch (error) {
-      return handleError(error);
-    }
-  };
-}
-
-/**
- * Wrap a handler with Zod validation + auth.
- */
-function withValidation<TReq, TRes>(
-  schema: ZodType<TReq>,
-  requiredPermission: string | null,
-  handler: (ctx: HandlerContext, req: TReq) => Promise<TRes> | TRes,
-) {
-  return async (event: IpcMainInvokeEvent, payload: unknown): Promise<unknown> => {
-    const result = validate(schema, payload);
-    if (!result.ok) {
-      return errorResponse(ErrorCode.VALIDATION_ERROR, result.error, 400);
-    }
-    let sessionCtx;
-    try {
-      sessionCtx = requireSession();
-    } catch {
-      return errorResponse(ErrorCode.UNAUTHORIZED, 'No authenticated session. Please log in.', 401);
-    }
-
-    if (requiredPermission) {
-      const permissions = sessionCtx.permissions ?? [];
-      if (!permissions.includes(requiredPermission)) {
-        return errorResponse(ErrorCode.FORBIDDEN, `Missing permission: ${requiredPermission}`, 403);
-      }
-    }
-
-    try {
-      const data = await handler({ session: sessionCtx, event }, result.value as TReq);
-      return okResponse(data);
-    } catch (error) {
-      return handleError(error);
-    }
-  };
-}
-
-function withPublicValidation<TReq, TRes>(
-  schema: ZodType<TReq>,
-  handler: (ctx: HandlerContext | undefined, req: TReq) => Promise<TRes> | TRes,
-) {
-  return async (_event: IpcMainInvokeEvent, payload: unknown): Promise<unknown> => {
-    const result = validate(schema, payload);
-    if (!result.ok) {
-      return errorResponse(ErrorCode.VALIDATION_ERROR, result.error, 400);
-    }
-    try {
-      const data = await handler(undefined, result.value);
-      return okResponse(data);
-    } catch (error) {
-      return handleError(error);
-    }
-  };
-}
-
-function handleError(error: unknown): { ok: false; error: string; errorCode: string; timestamp: string } {
-  if (error instanceof AppError) {
-    return errorResponse(error.code, error.message, error.statusCode);
-  }
-  if (error instanceof Error) {
-    // Do not leak stack traces or internal messages to the renderer.
-    return errorResponse(ErrorCode.INTERNAL_ERROR, 'An internal error occurred.', 500);
-  }
-  return errorResponse(ErrorCode.INTERNAL_ERROR, 'An unknown error occurred.', 500);
-}
-
-/**
- * Register a handler on a channel. The channel name is cast because the
- * runtime ipcMain API uses strings; the type safety lives in the contracts.
- */
-function registerHandler<TReq = unknown, TRes = unknown>(
-  channel: string,
-  handler: (event: IpcMainInvokeEvent, payload: TReq) => Promise<TRes> | TRes,
+function register<C extends FoundationChannel, I, T>(
+  channel: C,
+  schema: ZodType<T, I>,
+  access: 'public' | 'session' | `permission:${string}`,
+  handler: (request: T) => IPCResponseFor<C>,
 ): void {
-  ipcMain.handle(channel, handler);
+  ipcMain.handle(channel, (event, payload: unknown) => {
+    try {
+      if (!isTrustedSender(event)) throw new ForbiddenError('Untrusted application frame.');
+      if (access !== 'public') {
+        requireSession(access === 'session' ? undefined : access.slice('permission:'.length));
+      }
+      const input = validate(schema, payload);
+      if (!input.ok) throw new ValidationError(input.error);
+      return { ok: true, data: handler(input.value), timestamp: now() };
+    } catch (error) {
+      if (error instanceof AppError && error.statusCode < 500) {
+        return { ok: false, error: error.message, errorCode: error.code, timestamp: now() };
+      }
+      console.error('[IPC] Internal error in %s (%s)', channel, error instanceof Error ? error.name : typeof error);
+      return { ok: false, error: 'An internal error occurred.', errorCode: ErrorCode.INTERNAL_ERROR, timestamp: now() };
+    }
+  });
 }
 
-/* -------------------------------------------------------------------------- */
-/* Placeholder handlers for not-yet-implemented modules                       */
-/* -------------------------------------------------------------------------- */
-
-function notImplemented(): never {
-  throw new NotFoundError('This module is not yet implemented in Phase 1.');
+function isConfigured(): boolean {
+  return getDatabase().prepare<[], number>('SELECT EXISTS(SELECT 1 FROM users)').pluck().get() === 1;
 }
 
-const stubWithValidation = (schema: unknown, permission: string | null) =>
-  withValidation(schema as ZodType<unknown>, permission, async () => notImplemented());
+const publicUserColumns =
+  'id, username, email, full_name AS fullName, status, created_at AS createdAt, updated_at AS updatedAt';
+
+function createUser(req: z.output<typeof UserCreateSchema>) {
+  const db = getDatabase();
+  const id = crypto.randomUUID();
+  const date = now();
+  const { hash, salt } = hashPassword(req.password);
+  const roleIds = [...new Set(req.roleIds)];
+  return db.transaction(() => {
+    if (db.prepare('SELECT 1 FROM users WHERE username = ? OR email = ?').get(req.username, req.email ?? null)) {
+      throw new AlreadyExistsError('Username or email');
+    }
+    const hasRole = db.prepare('SELECT 1 FROM roles WHERE id = ?');
+    if (roleIds.some((role) => !hasRole.get(role))) throw new ValidationError('Unknown role.');
+    db.prepare(`
+      INSERT INTO users (id, username, email, full_name, password_hash, salt, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
+    `).run(id, req.username, req.email ?? null, req.fullName ?? null, hash, salt, date, date);
+    const assign = db.prepare('INSERT INTO user_roles (user_id, role_id, created_at) VALUES (?, ?, ?)');
+    for (const role of roleIds) assign.run(id, role, date);
+    return {
+      id, username: req.username, email: req.email, fullName: req.fullName, status: UserStatus.ACTIVE,
+      roleIds, createdAt: date, updatedAt: date,
+    };
+  }).immediate();
+}
+
+function readSetting(key: string): string | undefined {
+  return getDatabase().prepare<[string], string>('SELECT value FROM settings WHERE key = ?').pluck().get(key);
+}
+
+function writeSetting(key: string, value: string): { ok: true } {
+  getDatabase().prepare(`
+    INSERT INTO settings (id, key, value, type, updated_at) VALUES (?, ?, ?, 'string', ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+  `).run(crypto.randomUUID(), key, value, now());
+  return { ok: true };
+}
 
 export function registerIpcHandlers(): void {
-  /* ========================================================================
-   * Auth (public / session)
-   * ======================================================================== */
+  register(channels.AUTH_STATUS, noPayload, 'public', () => ({ configured: isConfigured() }));
+  register(channels.AUTH_SETUP, FirstRunSetupSchema, 'public', (req) => {
+    const db = getDatabase();
+    const user = db.transaction(() => {
+      if (isConfigured()) throw new AlreadyExistsError('First-run administrator setup');
+      const role = db.prepare<[string], string>('SELECT id FROM roles WHERE name = ?').pluck().get('Administrator');
+      if (!role) throw new NotFoundError('Administrator role');
+      const user = createUser({ ...req, roleIds: [role] });
+      const result = db.prepare(`
+        UPDATE companies SET name_ar = ?, name_en = ?, updated_at = ?
+        WHERE id = (SELECT id FROM companies ORDER BY created_at, id LIMIT 1)
+      `).run(req.companyNameAr, req.companyNameEn, now());
+      if (result.changes !== 1) throw new Error('Missing company profile');
+      db.prepare(`
+        INSERT INTO audit_logs (id, user_id, action, module, entity_type, entity_id, new_values, timestamp, result, created_at)
+        VALUES (?, ?, 'setting_change', 'auth', 'user', ?, ?, ?, 'success', ?)
+      `).run(crypto.randomUUID(), user.id, user.id, JSON.stringify({ username: req.username, role: 'Administrator' }), now(), now());
+      return user;
+    }).immediate();
+    setSession(user.id);
+    return { user };
+  });
 
-  registerHandler(
-    IPC_CHANNELS.AUTH_STATUS,
-    async () => {
-      const db = getDatabase();
-      const row = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number };
-      return okResponse({ configured: row.count > 0 });
-    },
-  );
+  register(channels.AUTH_LOGIN, LoginRequestSchema, 'public', (req) => {
+    const row = getDatabase().prepare<[string], { id: string; hash: string; salt: string; status: string }>(
+      'SELECT id, password_hash AS hash, salt, status FROM users WHERE username = ?',
+    ).get(req.username);
+    const passwordMatches = verifyPassword(req.password, row?.hash ?? '0'.repeat(128), row?.salt ?? '0'.repeat(32));
+    if (!row || row.status !== 'active' || !passwordMatches) throw new UnauthorizedError('Invalid username or password');
+    setSession(row.id);
+    return { user: requireSession().user };
+  });
 
-  registerHandler(
-    IPC_CHANNELS.AUTH_SETUP,
-    withPublicValidation(FirstRunSetupSchema, async (_ctx, req) => {
-      const db = getDatabase();
-      const count = db.prepare('SELECT COUNT(*) AS count FROM users').get() as { count: number };
-      if (count.count > 0) {
-        throw new AlreadyExistsError('First-run administrator setup');
-      }
+  register(channels.AUTH_LOGOUT, noPayload, 'public', () => {
+    clearSession();
+    return { ok: true };
+  });
+  register(channels.AUTH_ME, noPayload, 'session', () => requireSession());
+  register(channels.AUTH_CHANGE_PASSWORD, ChangePasswordSchema, 'session', (req) => {
+    const { user } = requireSession();
+    const db = getDatabase();
+    const current = db.prepare<[string], { hash: string; salt: string }>(
+      'SELECT password_hash AS hash, salt FROM users WHERE id = ?',
+    ).get(user.id);
+    if (!current || !verifyPassword(req.oldPassword, current.hash, current.salt)) {
+      throw new UnauthorizedError('Current password is incorrect.');
+    }
+    const { hash, salt } = hashPassword(req.newPassword);
+    db.prepare('UPDATE users SET password_hash = ?, salt = ?, updated_at = ? WHERE id = ?').run(hash, salt, now(), user.id);
+    return { ok: true };
+  });
 
-      const now = new Date().toISOString();
-      const password = hashPassword(req.password);
-      const userId = crypto.randomUUID();
-      const administrator = db
-        .prepare('SELECT id FROM roles WHERE name = ?')
-        .get('Administrator') as { id: string } | undefined;
-      if (!administrator) {
-        throw new NotFoundError('Administrator role');
-      }
-      const setup = db.transaction(() => {
-        db.prepare(
-          `INSERT INTO users (
-            id, username, email, full_name, password_hash, salt, status, created_at, updated_at
-          ) VALUES (?, ?, NULL, ?, ?, ?, 'active', ?, ?)`,
-        ).run(userId, req.username, req.fullName ?? null, password.hash, password.salt, now, now);
+  register(channels.USERS_CREATE, UserCreateSchema, 'permission:users.manage', createUser);
+  register(channels.USERS_LIST, ListRequestSchema, 'permission:users.view', ({ page, pageSize, search, sortDir }) => {
+    const db = getDatabase();
+    const pattern = '%' + (search ?? '') + '%';
+    const total = db.prepare<[string], number>(
+      'SELECT COUNT(*) FROM users WHERE username LIKE ?',
+    ).pluck().get(pattern) ?? 0;
+    const rows = db.prepare<[string, number, number], Omit<LoginResponse['user'], 'roleIds' | 'email' | 'fullName'> & { email: string | null; fullName: string | null }>(`
+      SELECT ${publicUserColumns} FROM users WHERE username LIKE ?
+      ORDER BY username ${sortDir === 'desc' ? 'DESC' : 'ASC'} LIMIT ? OFFSET ?
+    `).all(pattern, pageSize, (page - 1) * pageSize);
+    const roles = db.prepare<[string], string>('SELECT role_id FROM user_roles WHERE user_id = ? ORDER BY role_id').pluck();
+    return { data: rows.map((row) => ({ ...row, roleIds: roles.all(row.id), email: row.email ?? undefined, fullName: row.fullName ?? undefined })), total, page, pageSize, totalPages: Math.ceil(total / pageSize) };
+  });
+  register(channels.ROLES_LIST, noPayload, 'permission:users.view', () =>
+    getDatabase().prepare<[], Omit<Role, 'isSystem'> & { isSystem: number }>('SELECT id, name, description, is_system AS isSystem, created_at AS createdAt, updated_at AS updatedAt FROM roles ORDER BY name').all().map((role) => ({ ...role, isSystem: role.isSystem === 1 })));
+  register(channels.PERMISSIONS_LIST, noPayload, 'permission:users.view', () =>
+    getDatabase().prepare<[], Permission>('SELECT id, code, module, description, created_at AS createdAt FROM permissions ORDER BY code').all());
 
-        db.prepare(
-          'INSERT INTO user_roles (user_id, role_id, created_at) VALUES (?, ?, ?)',
-        ).run(userId, administrator.id, now);
+  register(channels.APP_PREFERENCES, noPayload, 'public', () => ({
+    locale: readSetting('app.locale') === 'ar' ? 'ar' : 'en',
+    theme: readSetting('app.theme') === 'dark' ? 'dark' : 'light',
+  }));
+  register(channels.APP_LOCALE, LocaleSchema, 'session', ({ locale }) => writeSetting('app.locale', locale));
+  register(channels.APP_THEME, ThemeSchema, 'session', ({ theme }) => writeSetting('app.theme', theme));
+  register(channels.SETTINGS_GET, SettingGetSchema, 'permission:settings.manage', ({ key }) => {
+    const value = readSetting(key);
+    if (value === undefined) throw new NotFoundError('Setting');
+    return { value };
+  });
+  register(channels.SETTINGS_LIST, noPayload, 'permission:settings.manage', () =>
+    getDatabase().prepare<[], { key: string; value: string; type: string }>('SELECT key, value, type FROM settings ORDER BY key').all());
+  register(channels.SETTINGS_SET, SettingSetSchema, 'permission:settings.manage', ({ key, value }) => {
+    if (key === 'app.locale' || key === 'app.theme') throw new ValidationError('Use the locale or theme command.');
+    return writeSetting(key, value);
+  });
 
-        db.prepare(
-          `UPDATE companies SET name_ar = ?, name_en = ?, updated_at = ? WHERE id = (
-            SELECT id FROM companies LIMIT 1
-          )`,
-        ).run(req.companyNameAr, req.companyNameEn, now);
-
-        db.prepare(
-          `INSERT INTO audit_logs (
-            id, user_id, action, module, entity_type, entity_id, new_values, timestamp, result, created_at
-          ) VALUES (?, ?, 'setting_change', 'auth', 'user', ?, ?, ?, 'success', ?)`,
-        ).run(
-          crypto.randomUUID(),
-          userId,
-          userId,
-          JSON.stringify({ username: req.username, role: 'Administrator' }),
-          now,
-          now,
-        );
-      });
-      setup();
-
-      const permissions = db
-        .prepare(
-          `SELECT p.code
-           FROM role_permissions rp
-           JOIN permissions p ON p.id = rp.permission_id
-           JOIN user_roles ur ON ur.role_id = rp.role_id
-           WHERE ur.user_id = ?`,
-        )
-        .all(userId) as Array<{ code: string }>;
-
-      setSession({
-        userId,
-        username: req.username,
-        permissions: permissions.map((row) => row.code),
-        roleIds: [administrator.id],
-      });
-      return {
-        user: {
-          id: userId,
-          username: req.username,
-          fullName: req.fullName,
-          status: 'active' as const,
-          roleIds: [administrator.id],
-          createdAt: now,
-          updatedAt: now,
-        },
-        token: crypto.randomUUID(),
-      };
-    }),
-  );
-
-  registerHandler(
-    IPC_CHANNELS.AUTH_LOGIN,
-    withPublicValidation(LoginRequestSchema, async (_ctx, req) => {
-      const db = getDatabase();
-      const row = db
-        .prepare(
-          `SELECT id, username, email, full_name, password_hash, salt, status
-           FROM users WHERE username = ?`,
-        )
-        .get(req.username) as
-        | {
-            id: string;
-            username: string;
-            email: string | null;
-            full_name: string | null;
-            password_hash: string;
-            salt: string;
-            status: 'active' | 'inactive';
-          }
-        | undefined;
-
-      if (!row || row.status !== 'active' || !verifyPassword(req.password, row.password_hash, row.salt)) {
-        throw new UnauthorizedError('Invalid username or password');
-      }
-
-      const roleRows = db
-        .prepare(
-          `SELECT r.id
-           FROM roles r JOIN user_roles ur ON ur.role_id = r.id
-           WHERE ur.user_id = ?`,
-        )
-        .all(row.id) as Array<{ id: string }>;
-      const permissionRows = db
-        .prepare(
-          `SELECT DISTINCT p.code
-           FROM role_permissions rp
-           JOIN permissions p ON p.id = rp.permission_id
-           JOIN user_roles ur ON ur.role_id = rp.role_id
-           WHERE ur.user_id = ?`,
-        )
-        .all(row.id) as Array<{ code: string }>;
-
-      setSession({
-        userId: row.id,
-        username: row.username,
-        permissions: permissionRows.map((permission) => permission.code),
-        roleIds: roleRows.map((role) => role.id),
-      });
-
-      return {
-        user: {
-          id: row.id,
-          username: row.username,
-          email: row.email ?? undefined,
-          fullName: row.full_name ?? undefined,
-          status: row.status,
-          roleIds: roleRows.map((role) => role.id),
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-        token: crypto.randomUUID(),
-      };
-    }),
-  );
-
-  registerHandler(
-    IPC_CHANNELS.AUTH_LOGOUT,
-    withAuth(null, async () => {
-      clearSession();
-      return { ok: true };
-    }),
-  );
-
-  registerHandler(
-    IPC_CHANNELS.AUTH_ME,
-    withAuth(null, async (ctx) => ({
-      user: { id: ctx.session.userId, username: ctx.session.username },
-      permissions: ctx.session.permissions,
-    })),
-  );
-
-  /* ========================================================================
-   * Settings (locale/theme) - read requires no special permission
-   * ======================================================================== */
-
-  registerHandler(
-    IPC_CHANNELS.SETTINGS_GET,
-    withValidation(SettingGetSchema, null, async (_ctx, req) => {
-      const db = getDatabase();
-      const row = db
-        .prepare('SELECT value FROM settings WHERE key = ?')
-        .get(req.key) as { value: string } | undefined;
-      if (!row) {
-        throw new NotFoundError(`Setting "${req.key}"`);
-      }
-      return { value: row.value };
-    }),
-  );
-
-  registerHandler(
-    IPC_CHANNELS.SETTINGS_LIST,
-    withAuth(null, async () => {
-      const db = getDatabase();
-      const rows = db
-        .prepare('SELECT key, value, type FROM settings ORDER BY key')
-        .all() as Array<{ key: string; value: string; type: string }>;
-      return rows;
-    }),
-  );
-
-  registerHandler(
-    IPC_CHANNELS.SETTINGS_SET,
-    withValidation(SettingSetSchema, 'settings.manage', async (_ctx, req) => {
-      const db = getDatabase();
-      const existing = db
-        .prepare('SELECT key FROM settings WHERE key = ?')
-        .get(req.key);
-      if (existing) {
-        db.prepare('UPDATE settings SET value = ?, updated_at = ? WHERE key = ?').run(
-          req.value,
-          new Date().toISOString(),
-          req.key,
-        );
-      } else {
-        db.prepare(
-          'INSERT INTO settings (id, key, value, type, updated_at) VALUES (?, ?, ?, ?, ?)',
-        ).run(
-          crypto.randomUUID(),
-          req.key,
-          req.value,
-          'string',
-          new Date().toISOString(),
-        );
-      }
-      return { ok: true };
-    }),
-  );
-
-  registerHandler(
-    IPC_CHANNELS.APP_LOCALE,
-    withValidation(LocaleSchema, null, async (_ctx, req) => {
-      // Persist locale as a setting; applied by renderer.
-      const db = getDatabase();
-      db.prepare(
-        'INSERT INTO settings (id, key, value, type, updated_at) VALUES (?, ?, ?, ?, ?) ' +
-          'ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
-      ).run(crypto.randomUUID(), 'app.locale', req.locale, 'string', new Date().toISOString());
-      return { ok: true };
-    }),
-  );
-
-  registerHandler(
-    IPC_CHANNELS.APP_THEME,
-    withValidation(ThemeSchema, null, async (_ctx, req) => {
-      const db = getDatabase();
-      db.prepare(
-        'INSERT INTO settings (id, key, value, type, updated_at) VALUES (?, ?, ?, ?, ?) ' +
-          'ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
-      ).run(crypto.randomUUID(), 'app.theme', req.theme, 'string', new Date().toISOString());
-      return { ok: true };
-    }),
-  );
-
-  /* ========================================================================
-   * App info / integrity
-   * ======================================================================== */
-
-  registerHandler(
-    IPC_CHANNELS.APP_INFO,
-    withAuth(null, async () => ({
-      version: process.env.APP_VERSION || '1.0.0',
-      platform: process.platform,
-      userDataPath: app.getPath('userData'),
-    })),
-  );
-
-  registerHandler(
-    IPC_CHANNELS.DB_INTEGRITY,
-    withAuth(null, async () => {
-      const db = getDatabase();
-      const integrity = db.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
-      const foreignKeys = db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number };
-      const journalMode = db.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
-      return {
-        ok: integrity.integrity_check === 'ok',
-        details: `integrity_check=${integrity.integrity_check}; foreign_keys=${foreignKeys.foreign_keys}; journal_mode=${journalMode.journal_mode}`,
-      };
-    }),
-  );
-
-  /* ========================================================================
-   * Not-yet-implemented modules (stubs return 404/not-implemented)
-   * ======================================================================== */
-
-  const stubbedChannels: [string, unknown, string | null][] = [
-    [IPC_CHANNELS.USERS_LIST, ListRequestSchema, 'users.view'],
-    [IPC_CHANNELS.USERS_CREATE, null, 'users.manage'],
-    [IPC_CHANNELS.ROLES_LIST, null, 'users.view'],
-    [IPC_CHANNELS.PERMISSIONS_LIST, null, 'users.view'],
-    [IPC_CHANNELS.ACCOUNTS_LIST, ListRequestSchema, 'accounts.view'],
-    [IPC_CHANNELS.ACCOUNTS_TREE, null, 'accounts.view'],
-    [IPC_CHANNELS.JOURNAL_ENTRIES_LIST, ListRequestSchema, 'journal_entries.view'],
-    [IPC_CHANNELS.GENERAL_LEDGER, null, 'reports.view'],
-    [IPC_CHANNELS.TRIAL_BALANCE, null, 'reports.view'],
-    [IPC_CHANNELS.CUSTOMERS_LIST, ListRequestSchema, 'customers.manage'],
-    [IPC_CHANNELS.SUPPLIERS_LIST, ListRequestSchema, 'suppliers.manage'],
-    [IPC_CHANNELS.BACKUP_CREATE, null, 'backup.create'],
-    [IPC_CHANNELS.BACKUP_LIST, null, 'backup.create'],
-    [IPC_CHANNELS.AUDIT_LOGS_LIST, ListRequestSchema, 'reports.view'],
-  ];
-
-  for (const [channel, schema, permission] of stubbedChannels) {
-    registerHandler(channel, stubWithValidation(schema, permission));
-  }
+  register(channels.APP_INFO, noPayload, 'session', () => ({
+    version: app.getVersion(), platform: process.platform, userDataPath: app.getPath('userData'),
+  }));
+  register(channels.DB_INTEGRITY, noPayload, 'permission:settings.manage', () => {
+    const db = getDatabase();
+    const integrity = db.pragma('integrity_check', { simple: true });
+    const foreignKeys = db.pragma('foreign_keys', { simple: true });
+    const violations = db.prepare('PRAGMA foreign_key_check').all().length;
+    const journalMode = db.pragma('journal_mode', { simple: true });
+    const busyTimeout = db.pragma('busy_timeout', { simple: true });
+    return {
+      ok: integrity === 'ok' && foreignKeys === 1 && violations === 0,
+      details: `integrity_check=${integrity}; foreign_keys=${foreignKeys}; violations=${violations}; journal_mode=${journalMode}; busy_timeout=${busyTimeout}`,
+    };
+  });
 }
-
-export default { registerIpcHandlers };

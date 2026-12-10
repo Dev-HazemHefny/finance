@@ -1,46 +1,31 @@
-/**
- * Electron main process entry point.
- * Bootstraps the application, database, and IPC layer in the correct order.
- */
+import { app, dialog } from 'electron';
+import path from 'node:path';
+import { bootstrapApp } from './bootstrap/app';
+import { bootstrapDatabase, shutdownDatabase } from './bootstrap/database';
+import { registerIpcHandlers } from './ipc/ipcManager';
 
-import { app } from 'electron';
-import { bootstrapApp } from '@main/bootstrap/app';
-import { bootstrapDatabase, shutdownDatabase } from '@main/bootstrap/database';
-import { registerIpcHandlers } from '@main/ipc/ipcManager';
-
-// Handle startup errors gracefully without exposing internals to the renderer.
-process.on('uncaughtException', (error) => {
-  console.error('[FATAL] Uncaught exception:', error);
-});
-
-process.on('unhandledRejection', (reason) => {
-  console.error('[FATAL] Unhandled rejection:', reason);
-});
-
-// Quit when all windows are closed (handled in bootstrapApp too).
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
+async function start(): Promise<void> {
+  const userData = app.commandLine.getSwitchValue('user-data-dir');
+  if (userData) {
+    if (!path.isAbsolute(userData)) throw new Error('The user data directory must be an absolute path.');
+    app.setPath('userData', userData);
   }
-});
 
-// Bootstrap the app window lifecycle.
-bootstrapApp();
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
 
-// Bootstrap the database (opens connection + runs migrations).
-try {
+  app.on('before-quit', shutdownDatabase);
+  await app.whenReady();
+
   bootstrapDatabase();
-} catch (error) {
-  console.error('[FATAL] Database bootstrap failed:', error);
-  app.quit();
+  registerIpcHandlers();
+  await bootstrapApp();
 }
 
-// Register all IPC handlers (typed, validated, authorized).
-registerIpcHandlers();
-
-// Clean database connection on quit.
-app.on('before-quit', () => {
-  shutdownDatabase();
+void start().catch((error: unknown) => {
+  console.error('[FATAL] Application startup failed:', error);
+  dialog.showErrorBox('Financial Accounting System', 'The application could not start. See the application log for details.');
+  app.exit(1);
 });
-
-export default {};

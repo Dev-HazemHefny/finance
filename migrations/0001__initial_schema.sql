@@ -242,15 +242,15 @@ CREATE TABLE IF NOT EXISTS journal_entry_lines (
     description TEXT,
     debit_amount INTEGER NOT NULL DEFAULT 0 CHECK (debit_amount >= 0),
     credit_amount INTEGER NOT NULL DEFAULT 0 CHECK (credit_amount >= 0),
+    customer_id TEXT,
+    supplier_id TEXT,
+    reference TEXT,
+    created_at TEXT NOT NULL,
     -- A line must have EITHER a debit OR a credit, never both, never zero.
     CHECK (
         (debit_amount > 0 AND credit_amount = 0)
         OR (debit_amount = 0 AND credit_amount > 0)
     ),
-    customer_id TEXT,
-    supplier_id TEXT,
-    reference TEXT,
-    created_at TEXT NOT NULL,
     FOREIGN KEY (journal_entry_id) REFERENCES journal_entries(id) ON DELETE CASCADE,
     FOREIGN KEY (account_id) REFERENCES accounts(id),
     FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL,

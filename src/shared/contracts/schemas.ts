@@ -28,19 +28,21 @@ export const ListRequestSchema = z.object({
 });
 
 /** Auth */
+const Username = NonEmptyString.max(128);
+const Password = z.string().min(1).max(1024);
 export const LoginRequestSchema = z.object({
-  username: NonEmptyString,
-  password: NonEmptyString,
+  username: Username,
+  password: Password,
 });
 
 export const ChangePasswordSchema = z.object({
-  oldPassword: NonEmptyString,
-  newPassword: NonEmptyString.min(8),
+  oldPassword: Password,
+  newPassword: Password.min(8),
 });
 
 export const FirstRunSetupSchema = z.object({
-  username: NonEmptyString,
-  password: NonEmptyString.min(8),
+  username: Username,
+  password: Password.min(8),
   fullName: z.string().trim().min(1).optional(),
   companyNameAr: z.string().trim().min(1),
   companyNameEn: z.string().trim().min(1),
@@ -48,11 +50,11 @@ export const FirstRunSetupSchema = z.object({
 
 /** Users */
 export const UserCreateSchema = z.object({
-  username: NonEmptyString,
+  username: Username,
   email: z.string().email().optional(),
   fullName: z.string().optional(),
-  password: NonEmptyString.min(8),
-  roleIds: z.array(z.string()).min(1, 'At least one role is required'),
+  password: Password.min(8),
+  roleIds: z.array(z.string().uuid()).min(1, 'At least one role is required').max(50),
 });
 
 export const UserUpdateSchema = z.object({
@@ -285,8 +287,8 @@ export const ThemeSchema = z.object({
  * Validate a payload against a zod schema.
  * Returns { ok, value } or { ok: false, error }.
  */
-export function validate<T>(
-  schema: z.ZodType<T>,
+export function validate<I, T>(
+  schema: z.ZodType<T, I>,
   input: unknown,
 ): { ok: true; value: T } | { ok: false; error: string } {
   const result = schema.safeParse(input);

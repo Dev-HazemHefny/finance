@@ -156,7 +156,9 @@ export function moneyFromMajorUnits(value: number, currency: CurrencyCode): Mone
   if (!Number.isFinite(value)) {
     throw new Error(`Money value must be finite, got ${value}`);
   }
-  const minor = Math.round(value * 100);
+  const [coefficient, exponent = '0'] = Math.abs(value).toString().split('e');
+  const shifted = Number(`${coefficient}e${Number(exponent) + 2}`);
+  const minor = Math.sign(value) * Math.round(shifted);
   return createMoney(minor, currency);
 }
 

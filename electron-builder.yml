@@ -1,23 +1,27 @@
 appId: com.accountingsystem.desktop
 productName: Financial Accounting System
 directories:
-  build: resources
   output: release
-  app: dist
 files:
-  - "!**/.gitkeep"
-  - "!**/tsconfig*.json"
-extraMetadata:
-  main: ./electron/index.js
-  renderer: ./renderer/index.html
+  - "dist/electron/**/*.js"
+  - "dist/renderer/**/*"
+  - "package.json"
+extraResources:
+  - from: migrations
+    to: migrations
+    filter:
+      - "*.sql"
+asar: true
+asarUnpack:
+  - "**/*.node"
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+npmRebuild: false
 win:
-  target:
-    - target: nsis
-      arch: [x64, ia32]
-  icon: resources/icon.ico
-  publisherName: Financial Accounting System
-  additionalFiles:
-    - "dist/electron/**/*"
+  target: nsis
 nsis:
   oneClick: false
   perMachine: false
@@ -25,5 +29,5 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   runAfterFinish: true
-  artifactName: ${productName}-Setup-${version}.exe
+  artifactName: ${productName}-Setup-${version}-${arch}.exe
 publish: null

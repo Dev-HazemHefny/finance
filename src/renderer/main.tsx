@@ -1,26 +1,27 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { Provider } from 'react-redux';
-import { BrowserRouter } from 'react-router-dom';
+import { HashRouter } from 'react-router-dom';
 import App from './app/App';
 import { store } from './store/store';
 import './styles.css';
+import type { ElectronApi } from '../preload/preload';
 
 declare global {
   interface Window {
-    electronAPI: {
-      invoke<T = unknown>(channel: string, payload?: unknown): Promise<T>;
-      isAvailable(): boolean;
-    };
+    electronAPI?: ElectronApi;
   }
 }
 
-ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
+const root = document.getElementById('root');
+if (!root) throw new Error('Missing renderer root.');
+
+ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <Provider store={store}>
-      <BrowserRouter>
+      <HashRouter>
         <App />
-      </BrowserRouter>
+      </HashRouter>
     </Provider>
   </React.StrictMode>,
 );

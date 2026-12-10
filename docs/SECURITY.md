@@ -1,7 +1,10 @@
-# Security
+﻿# Security
 
-The BrowserWindow uses `contextIsolation`, `nodeIntegration: false`, and `sandbox: true`. External navigation and window creation are denied. IPC uses Zod validation and main-process authorization.
-
-Passwords use Node `crypto.scrypt` with a random 16-byte salt and no plaintext storage. Audit logs do not store passwords or secrets.
-
-Local database files are not inherently tamper-proof against an operating-system administrator with direct database access.
+- The application window uses context isolation, disabled Node integration, renderer sandboxing, and web security. The renderer has a single allowlisted Context Bridge API.
+- Main verifies the owning WebContents, its top-level frame, and the exact application file or development loopback origin before routing every request. Renderer navigation, redirects, popups, downloads, webviews and browser permissions are denied. There is no external URL opener.
+- Production CSP restricts scripts and styles to local resources and prevents framing child content, base URL changes, object loading and forms navigation. The loopback development CSP additionally supports Vite's nonce and WebSocket requirements. Packaged application code loads exclusively from the integrity-validated ASAR. Windows application binaries disable Electron's Run-as-Node and Node-options environment fuses.
+- Zod validates IPC payloads. Main returns a uniform success or error envelope. Unexpected errors return generic renderer messages. Foundation IPC exposes no SQL, unrestricted filesystem operations, raw ipcRenderer, Node.js APIs, password hashes, salts or session tokens.
+- Passwords use scrypt with a random 16-byte salt, a 64-byte hash, `N=65536`, and an explicit memory limit. Verification uses a constant-time hash comparison. Password whitespace is preserved.
+- Main keeps one volatile session and checks active user status and the union of current role grants on protected calls. Logout, window closure, renderer loss and process restart clear the session. First-run setup records an audit event without credential material.
+- Account creation supports multiple role IDs and requires `users.manage`. User and permission reads require `users.view`. General settings and database health require `settings.manage`. Public preferences are limited to locale and theme, and changing them requires a session.
+- The local SQLite file depends on Windows account and filesystem access controls. Database encryption, tamper-evident accounting audit history, delegated role-policy administration, and installer signing are outside the verified foundation.

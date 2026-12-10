@@ -1,4 +1,4 @@
-import { createMoney, moneyZero } from '../../src/shared/types/money';
+import { createMoney, moneyZero, moneyFromMajorUnits } from '../../src/shared/types/money';
 
 describe('Money value object', () => {
   it('adds and subtracts integer minor units', () => {
@@ -18,5 +18,14 @@ describe('Money value object', () => {
 
   it('creates zero money', () => {
     expect(moneyZero('EGP').isZero).toBe(true);
+  });
+  it('rounds half minor units away from zero', () => {
+    expect(moneyFromMajorUnits(1.005, 'EGP').amount).toBe(101);
+    expect(moneyFromMajorUnits(-1.005, 'EGP').amount).toBe(-101);
+    expect(moneyFromMajorUnits(4e-7, 'EGP').isZero).toBe(true);
+  });
+
+  it('rejects overflow during arithmetic', () => {
+    expect(() => createMoney(Number.MAX_SAFE_INTEGER, 'EGP').add(createMoney(1, 'EGP'))).toThrow();
   });
 });

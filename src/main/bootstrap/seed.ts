@@ -33,6 +33,10 @@ const DEFAULT_ROLES = [
 ] as const;
 
 export function seedFoundation(db: Database.Database): void {
+  db.transaction(() => seedDefaults(db)).immediate();
+}
+
+function seedDefaults(db: Database.Database): void {
   const now = new Date().toISOString();
 
   const insertPermission = db.prepare(
@@ -55,11 +59,13 @@ export function seedFoundation(db: Database.Database): void {
     .prepare('SELECT id FROM roles WHERE name = ?')
     .get('Administrator') as { id: string } | undefined;
   if (administrator) {
-    const permissionRows = db.prepare('SELECT id FROM permissions').all() as Array<{ id: string }>;
+    const findPermission = db.prepare<[string], { id: string }>('SELECT id FROM permissions WHERE code = ?');
     const assign = db.prepare(
       'INSERT OR IGNORE INTO role_permissions (role_id, permission_id, created_at) VALUES (?, ?, ?)',
     );
-    for (const permission of permissionRows) {
+    for (const [code] of DEFAULT_PERMISSIONS) {
+      const permission = findPermission.get(code);
+      if (!permission) throw new Error('Missing foundation permission');
       assign.run(administrator.id, permission.id, now);
     }
   }
