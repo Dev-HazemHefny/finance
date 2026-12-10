@@ -1,0 +1,44 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+html[dir="rtl"] {
+  font-family: "Segoe UI", "Traditional Arabic", Tahoma, sans-serif;
+}
+
+.field {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: rgb(51 65 85);
+}
+
+.dark .field {
+  color: rgb(203 213 225);
+}
+
+.field input {
+  margin-top: 0.375rem;
+  display: block;
+  width: 100%;
+  border: 1px solid rgb(203 213 225);
+  border-radius: 0.5rem;
+  background: white;
+  padding: 0.625rem 0.75rem;
+  outline: none;
+}
+
+.field input:focus {
+  border-color: rgb(14 165 233);
+  box-shadow: 0 0 0 3px rgb(224 242 254);
+}
+
+.dark .field input {
+  border-color: rgb(51 65 85);
+  background: rgb(15 23 42);
+  color: white;
+}

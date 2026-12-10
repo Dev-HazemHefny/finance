@@ -1,0 +1,29 @@
+appId: com.accountingsystem.desktop
+productName: Financial Accounting System
+directories:
+  build: resources
+  output: release
+  app: dist
+files:
+  - "!**/.gitkeep"
+  - "!**/tsconfig*.json"
+extraMetadata:
+  main: ./electron/index.js
+  renderer: ./renderer/index.html
+win:
+  target:
+    - target: nsis
+      arch: [x64, ia32]
+  icon: resources/icon.ico
+  publisherName: Financial Accounting System
+  additionalFiles:
+    - "dist/electron/**/*"
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  runAfterFinish: true
+  artifactName: ${productName}-Setup-${version}.exe
+publish: null
