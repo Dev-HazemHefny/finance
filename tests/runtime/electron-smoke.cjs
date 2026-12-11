@@ -170,6 +170,91 @@ async function firstRun(page) {
   await page.getByRole('alert').getByText('Invalid username or password.').waitFor();
 }
 
+
+async function verifyAccountingWorkflow(page) {
+  const navigate = async (route, heading) => {
+    await page.evaluate((value) => { location.hash = value; }, route);
+    await page.getByRole('heading', { name: heading }).waitFor();
+  };
+  await navigate('/accounts', 'Chart of Accounts');
+  await page.getByRole('button', { name: 'Initialize account template' }).click();
+  await page.getByText('1110', { exact: false }).first().waitFor();
+  const roles = await invoke(page, 'roles:list');
+  const accountant = roles.data.find((role) => role.name === 'Accountant');
+  assert.ok(accountant);
+  assert.equal((await invoke(page, 'users:create', { username: 'smoke-accountant', password, roleIds: [accountant.id] })).ok, true);
+
+  await navigate('/periods', 'Fiscal Years and Periods');
+  await page.getByLabel('Year name').fill('Desktop FY 2024');
+  await page.getByLabel('Start date').fill('2024-01-01');
+  await page.getByLabel('End date').fill('2024-12-31');
+  await page.getByRole('button', { name: 'Create fiscal year' }).click();
+  await page.locator('select').filter({ has: page.getByRole('option', { name: 'Desktop FY 2024' }) }).waitFor();
+  await page.getByRole('button', { name: 'Generate monthly periods' }).click();
+  const january = page.getByRole('row').filter({ hasText: '2024-01-01' });
+  const february = page.getByRole('row').filter({ hasText: '2024-02-01' });
+  await january.waitFor();
+
+  await navigate('/journals', 'Journal Entries');
+  await page.getByRole('button', { name: 'New journal entry' }).click();
+  await page.getByLabel('Entry date').fill('2024-01-30');
+  await page.getByLabel('Accounting date').fill('2024-01-31');
+  const draftForm = page.locator('form').filter({ has: page.getByRole('button', { name: 'Save draft' }) });
+  await draftForm.locator('tbody select').nth(0).selectOption({ label: '1110 Cash' });
+  await draftForm.locator('tbody select').nth(1).selectOption({ label: '3100 Capital' });
+  await draftForm.locator('tbody input[inputmode=decimal]').nth(0).fill('100.50');
+  await draftForm.locator('tbody input[inputmode=decimal]').nth(3).fill('100.00');
+  await draftForm.getByText('Difference: 0.50', { exact: true }).waitFor();
+  await draftForm.getByRole('button', { name: 'Save draft' }).click();
+  const draft = page.getByRole('row').filter({ hasText: 'DRAFT-' });
+  await draft.waitFor();
+  page.on('dialog', (dialog) => dialog.accept());
+  await draft.getByRole('button', { name: 'Post', exact: true }).click();
+  await page.getByRole('alert').getByText(/not balanced/i).waitFor();
+  await draft.getByRole('button', { name: 'Edit', exact: true }).click();
+  await draftForm.locator('tbody input[inputmode=decimal]').nth(3).fill('100.50');
+  await draftForm.getByRole('button', { name: 'Save draft' }).click();
+  await draftForm.waitFor({ state: 'hidden' });
+  await draft.getByRole('button', { name: 'Post', exact: true }).click();
+  const posted = page.getByRole('row').filter({ hasText: '2024-01-30' });
+  await posted.getByText('posted', { exact: true }).waitFor();
+  assert.equal(await posted.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
+  await posted.getByRole('button', { name: 'Details' }).click();
+  await page.getByRole('heading', { name: /Details: JV-/ }).waitFor();
+  const original = (await invoke(page, 'journal-entries:list', { status: 'posted' })).data.data[0];
+
+  await posted.getByRole('button', { name: 'Reverse', exact: true }).click();
+  const reverseForm = page.locator('form').filter({ has: page.getByLabel('Reason') });
+  await reverseForm.getByLabel('Accounting date').fill('2024-02-29');
+  await reverseForm.getByLabel('Reason').fill('Desktop reversal verification');
+  await reverseForm.getByRole('button', { name: 'Reverse', exact: true }).click();
+  await page.getByRole('row').filter({ hasText: '2024-02-29' }).getByText('posted', { exact: true }).waitFor();
+  assert.equal((await invoke(page, 'journal-entries:get', { id: original.id })).data.totalDebit, 10050);
+
+  await navigate('/periods', 'Fiscal Years and Periods');
+  await february.getByRole('button', { name: 'Lock', exact: true }).click();
+  const lockForm = page.locator('form').filter({ has: page.getByLabel('Reason') });
+  await lockForm.getByLabel('Reason').fill('Desktop period lock');
+  await lockForm.getByRole('button', { name: 'Lock', exact: true }).click();
+  await february.getByText('locked', { exact: true }).waitFor();
+  const rejected = await invoke(page, 'journal-entries:reverse', { id: original.id, effectiveDate: '2024-02-28', reason: 'Already reversed' });
+  assert.equal(rejected.ok, false);
+
+  await navigate('/integrity', 'Accounting Integrity');
+  await page.getByRole('button', { name: 'Run integrity check' }).click();
+  assert.deepEqual((await invoke(page, 'accounting:integrity-check')).data, []);
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByLabel('Username').fill('smoke-accountant');
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('heading', { name: 'Financial overview' }).waitFor();
+  await navigate('/journals', 'Journal Entries');
+  await page.getByRole('row').filter({ hasText: '2024-01-30' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Reverse', exact: true }).count(), 0);
+  assert.equal((await invoke(page, 'journal-entries:post', { id: original.id })).errorCode, 'FORBIDDEN');
+  console.log(mode, 'PASS accounting flow through Renderer, Preload, Main and SQLite');
+}
+
 async function reopened(page) {
   await page.getByRole('button', { name: 'Sign in' }).waitFor();
   assert.match(await page.locator('html').getAttribute('class'), /dark/);
@@ -183,15 +268,22 @@ async function reopened(page) {
   assert.doesNotMatch(JSON.stringify(response), /password|salt|token/);
 }
 
-function verifyFile(profile) {
+function verifyFile(profile, hasLedger = false) {
   const filename = path.join(profile, 'db', 'accounting.sqlite');
   const db = new Database(filename, { readonly: true, fileMustExist: true });
   try {
     assert.equal(db.prepare('SELECT name_en FROM companies').pluck().get(), 'Smoke Company');
-    assert.equal(db.prepare('SELECT COUNT(*) FROM users').pluck().get(), 1);
+    assert.equal(db.prepare('SELECT COUNT(*) FROM users').pluck().get(), hasLedger ? 2 : 1);
     assert.equal(db.prepare('SELECT COUNT(*) FROM roles').pluck().get(), 5);
-    assert.equal(db.prepare('SELECT COUNT(*) FROM audit_logs').pluck().get(), 1);
-    assert.equal(db.prepare('SELECT COUNT(*) FROM schema_migrations').pluck().get(), 3);
+    if (hasLedger) {
+      assert.equal(db.prepare("SELECT COUNT(*) FROM journal_entries WHERE status = 'posted'").pluck().get(), 2);
+      assert.equal(db.prepare("SELECT COUNT(*) FROM audit_logs WHERE action = 'journal_post'").pluck().get(), 2);
+      assert.equal(db.prepare("SELECT COUNT(*) FROM audit_logs WHERE action = 'journal_reverse'").pluck().get(), 1);
+      assert.equal(db.prepare("SELECT status FROM fiscal_periods WHERE start_date = '2024-02-01'").pluck().get(), 'locked');
+    } else {
+      assert.equal(db.prepare('SELECT COUNT(*) FROM audit_logs').pluck().get(), 1);
+    }
+    assert.equal(db.prepare('SELECT COUNT(*) FROM schema_migrations').pluck().get(), 4);
     assert.equal(db.pragma('integrity_check', { simple: true }), 'ok');
     assert.deepEqual(db.pragma('foreign_key_check'), []);
   } finally {
@@ -208,8 +300,17 @@ async function main() {
     if (mode === 'development') vite = await startVite();
     await useWindow(profile, firstRun);
     verifyFile(profile);
-    await useWindow(profile, reopened);
-    verifyFile(profile);
+    await useWindow(profile, async (page) => {
+      await reopened(page);
+      await verifyAccountingWorkflow(page);
+    });
+    verifyFile(profile, true);
+    await useWindow(profile, async (page) => {
+      await reopened(page);
+      const ledger = await invoke(page, 'journal-entries:list', { status: 'posted' });
+      assert.equal(ledger.data.total, 2);
+    });
+    verifyFile(profile, true);
     console.log('PASS', mode, 'startup, first run, IPC, auth, preferences and restart');
   } finally {
     vite?.kill();

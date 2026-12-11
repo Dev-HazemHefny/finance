@@ -108,7 +108,11 @@ export interface AccountCreateRequest {
 
 export interface AccountUpdateRequest {
   id: string;
-  patch: Partial<Omit<AccountCreateRequest, 'code'>> & { code?: string };
+  patch: Partial<Omit<AccountCreateRequest, 'parentId' | 'controlAccountCategory' | 'reportGroupId'>> & {
+    parentId?: string | null;
+    controlAccountCategory?: AccountCreateRequest['controlAccountCategory'] | null;
+    reportGroupId?: string | null;
+  };
 }
 
 export interface AccountListRequest extends ListRequest {
@@ -343,7 +347,7 @@ export type IPCContracts = {
   [IPC_CHANNELS.JOURNAL_ENTRIES_LIST]: { req: JournalEntryListRequest; res: PaginatedResult<JournalEntry> };
   [IPC_CHANNELS.JOURNAL_ENTRIES_GET]: { req: { id: string }; res: JournalEntry };
   [IPC_CHANNELS.JOURNAL_ENTRIES_CREATE_DRAFT]: { req: JournalEntryCreateRequest; res: JournalEntryResponse };
-  [IPC_CHANNELS.JOURNAL_ENTRIES_UPDATE_DRAFT]: { req: { id: string; entry: JournalEntryDraftInput }; res: JournalEntryResponse };
+  [IPC_CHANNELS.JOURNAL_ENTRIES_UPDATE_DRAFT]: { req: { id: string; expectedVersion: number; entry: JournalEntryDraftInput }; res: JournalEntryResponse };
   [IPC_CHANNELS.JOURNAL_ENTRIES_DELETE_DRAFT]: { req: { id: string }; res: { ok: boolean } };
   [IPC_CHANNELS.JOURNAL_ENTRIES_DUPLICATE]: { req: { id: string }; res: JournalEntryResponse };
   [IPC_CHANNELS.JOURNAL_ENTRIES_VALIDATE]: { req: { id: string }; res: JournalEntryValidateResponse };

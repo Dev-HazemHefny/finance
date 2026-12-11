@@ -242,3 +242,184 @@ it('enforces approval segregation and idempotent posting', () => {
     idempotencyKey: 'approval-post-1',
   })).toThrow(/conflicts/i);
 });
+
+function auditYear() {
+  accounting.initializeAccountTemplate();
+  const year = accounting.createFiscalYear({ name: 'April to March', startDate: '2023-04-15', endDate: '2024-03-12' });
+  const periods = accounting.generateFiscalPeriods(year.id);
+  const january = periods.find((period) => period.startDate === '2024-01-01');
+  const february = periods.find((period) => period.startDate === '2024-02-01');
+  if (!january || !february) throw new Error('Expected January and February');
+  return { year, january, february, periods };
+}
+
+it('independently reconciles scenarios A?G from persisted ledger rows', () => {
+  const { year, january, february, periods } = auditYear();
+  expect(periods[0]?.startDate).toBe('2023-04-15');
+  expect(periods.at(-1)?.endDate).toBe('2024-03-12');
+  expect(february.endDate).toBe('2024-02-29');
+  const create = (lines: [string, number, number][], post = true) => {
+    const draft = journal('2023-12-31', '2024-01-31', year.id, january.id,
+      lines.map(([accountCode, debit, credit]) => ({ accountCode, debit, credit })));
+    return post ? accounting.postJournalEntry({ id: draft.id }) : draft;
+  };
+  const read = db.prepare<[string], { code: string; debit: bigint; credit: bigint }>(`
+    SELECT a.code, l.debit_amount AS debit, l.credit_amount AS credit
+    FROM journal_entry_lines l JOIN journal_entries j ON j.id = l.journal_entry_id
+    JOIN accounts a ON a.id = l.account_id
+    WHERE j.status = 'posted' AND j.effective_date <= ?
+  `).safeIntegers();
+  function ledger(through = '2024-02-29') {
+    const byCode = new Map<string, bigint>();
+    let debits = 0n;
+    let credits = 0n;
+    for (const row of read.iterate(through)) {
+      byCode.set(row.code, (byCode.get(row.code) ?? 0n) + row.debit - row.credit);
+      debits += row.debit;
+      credits += row.credit;
+    }
+    const balances = [...byCode.values()];
+    return {
+      get: (code: string) => byCode.get(code) ?? 0n,
+      debits, credits,
+      debitBalances: balances.filter((n) => n > 0n).reduce((a, b) => a + b, 0n),
+      creditBalances: -balances.filter((n) => n < 0n).reduce((a, b) => a + b, 0n),
+    };
+  }
+
+  create([['1110', 10_000_000, 0], ['3100', 0, 10_000_000]]);
+  create([['1110', 1_000_000, 0], ['4200', 0, 1_000_000]]);
+  const rent = create([['5220', 200_000, 0], ['1110', 0, 200_000]]);
+  create([['5230', 100_000, 0], ['2120', 0, 100_000]]);
+  const before = ledger();
+  expect([before.get('1110'), before.get('2120'), before.get('3100'), before.get('4200'), before.get('5220'), before.get('5230')])
+    .toEqual([10_800_000n, -100_000n, -10_000_000n, -1_000_000n, 200_000n, 100_000n]);
+  const profit = -before.get('4200') - before.get('5220') - before.get('5230');
+  expect(profit).toBe(700_000n);
+  expect(-before.get('3100') + profit).toBe(10_700_000n);
+  expect(before.get('1110')).toBe(-before.get('2120') - before.get('3100') + profit);
+  expect([before.debits, before.credits, before.debitBalances, before.creditBalances])
+    .toEqual([11_300_000n, 11_300_000n, 11_100_000n, 11_100_000n]);
+
+  const reversal = accounting.reverseJournalEntry({ id: rent.id, effectiveDate: '2024-02-29', reason: 'Rent refunded' });
+  expect(accounting.getJournalEntry(rent.id)).toEqual(rent);
+  expect(reversal).toMatchObject({ status: 'posted', reversalOfId: rent.id, fiscalPeriodId: february.id });
+  expect(ledger('2024-02-28').get('1110')).toBe(10_800_000n);
+  const after = ledger();
+  expect([after.get('1110'), after.get('2120'), after.get('4200'), after.get('5220'), after.get('5230')])
+    .toEqual([11_000_000n, -100_000n, -1_000_000n, 0n, 100_000n]);
+  expect(-after.get('4200') - after.get('5230')).toBe(900_000n);
+  expect(-after.get('3100') - after.get('4200') - after.get('5230')).toBe(10_900_000n);
+  expect([after.debits, after.credits, after.debitBalances, after.creditBalances])
+    .toEqual([11_500_000n, 11_500_000n, 11_100_000n, 11_100_000n]);
+
+  const unbalanced = create([['1110', 50, 0], ['4200', 0, 23]], false);
+  const balanced = create([['1110', 50, 0], ['4200', 0, 50]], false);
+  expect(ledger().get('1110')).toBe(11_000_000n);
+  expect(ledger().debits).toBe(11_500_000n);
+  create([['1210', 1_500_000, 0], ['1110', 0, 500_000], ['2120', 0, 1_000_000]]);
+  create([['5250', 150_000, 0], ['1220', 0, 150_000]]);
+  const equipment = ledger();
+  expect([equipment.get('1110'), equipment.get('2120'), equipment.get('1210'), equipment.get('1220')])
+    .toEqual([10_500_000n, -1_100_000n, 1_500_000n, -150_000n]);
+  expect(equipment.get('1210') + equipment.get('1220')).toBe(1_350_000n);
+  expect(accounting.getAccount(accountId('1220'))).toMatchObject({ accountType: 'assets', normalBalance: 'credit' });
+
+  accounting.updatePeriodStatus({ id: january.id, reason: 'January locked' }, 'locked');
+  expect(() => accounting.postJournalEntry({ id: balanced.id })).toThrow(/locked|closed/i);
+  accounting.updatePeriodStatus({ id: february.id, reason: 'February closed' }, 'closed');
+  expect(() => accounting.reverseJournalEntry({ id: reversal.id, effectiveDate: '2024-02-29', reason: 'Closed month' }))
+    .toThrow(/locked|closed/i);
+  expect(accounting.getJournalEntry(unbalanced.id).status).toBe('draft');
+  expect(ledger().debits).toBe(equipment.debits);
+  expect(accounting.integrityCheck()).toEqual([]);
+  expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
+  expect(db.pragma('foreign_key_check')).toEqual([]);
+});
+
+it('rolls back posting and reversal at database failure boundaries (H)', () => {
+  const { year, january, february } = auditYear();
+  const draft = journal('2024-01-31', '2024-01-31', year.id, january.id, [
+    { accountCode: '1110', debit: 321, credit: 0 },
+    { accountCode: '4200', debit: 0, credit: 321 },
+  ]);
+  const snapshot = () => ['journal_entries', 'journal_entry_lines', 'journal_entry_sequences', 'audit_logs', 'accounting_idempotency']
+    .map((table) => db.prepare(`SELECT * FROM ${table} ORDER BY 1`).all());
+  const before = snapshot();
+  const faults = [
+    'BEFORE INSERT ON journal_entry_sequences',
+    "BEFORE UPDATE ON journal_entries WHEN NEW.status = 'posted'",
+    "AFTER UPDATE ON journal_entries WHEN NEW.status = 'posted'",
+    "BEFORE INSERT ON audit_logs WHEN NEW.action = 'journal_post'",
+    'BEFORE INSERT ON accounting_idempotency',
+  ];
+  for (const fault of faults) {
+    db.exec(`CREATE TEMP TRIGGER audit_failure ${fault} BEGIN SELECT RAISE(ABORT, 'audit rollback fixture'); END`);
+    expect(() => accounting.postJournalEntry({ id: draft.id, idempotencyKey: 'rollback-post' })).toThrow('audit rollback fixture');
+    expect(snapshot()).toEqual(before);
+    db.exec('DROP TRIGGER audit_failure');
+  }
+  const posted = accounting.postJournalEntry({ id: draft.id, idempotencyKey: 'rollback-post' });
+  const beforeReversal = snapshot();
+  db.exec("CREATE TEMP TRIGGER audit_failure BEFORE INSERT ON audit_logs WHEN NEW.action = 'journal_reverse' BEGIN SELECT RAISE(ABORT, 'audit rollback fixture'); END");
+  const input = { id: posted.id, effectiveDate: february.endDate, reason: 'Rollback test', idempotencyKey: 'rollback-reverse' };
+  expect(() => accounting.reverseJournalEntry(input)).toThrow('audit rollback fixture');
+  expect(snapshot()).toEqual(beforeReversal);
+  db.exec('DROP TRIGGER audit_failure');
+  const result = accounting.reverseJournalEntry(input);
+  expect(accounting.reverseJournalEntry(input)).toEqual(result);
+  expect(() => accounting.reverseJournalEntry({ ...input, reason: 'Different parameters' })).toThrow(/conflicts/i);
+});
+
+it('keeps approval-required reversals pending and preserves historical inactive accounts (J)', () => {
+  const { year, january, february } = auditYear();
+  const draft = journal('2024-01-31', '2024-01-31', year.id, january.id, [
+    { accountCode: '1110', debit: 10050, credit: 0 },
+    { accountCode: '4200', debit: 0, credit: 10050 },
+  ]);
+  const posted = accounting.postJournalEntry({ id: draft.id });
+  accounting.setAccountActive(accountId('1110'), false);
+  accounting.updateAccountingSetting('journal.approval_required', 'true');
+  const reversal = accounting.reverseJournalEntry({ id: posted.id, effectiveDate: february.endDate, reason: 'Historical correction' });
+  expect(reversal.status).toBe('draft');
+  expect(reversal.postedAt).toBeUndefined();
+  expect(reversal.approvedById).toBeUndefined();
+  expect(() => accounting.approveJournalEntry(reversal.id)).toThrow(/cannot approve/i);
+  expect(() => accounting.postJournalEntry({ id: reversal.id })).toThrow(/approval.*required/i);
+  const user = db.prepare(`
+    INSERT INTO users (id, username, password_hash, salt, created_at, updated_at)
+    VALUES (?, ?, 'fixture', 'fixture', '2024-01-01', '2024-01-01')
+  `);
+  const assign = db.prepare('INSERT INTO user_roles (user_id, role_id, created_at) SELECT ?, id, ? FROM roles WHERE name = ?');
+  for (const [id, role] of [['auditor', 'Auditor'], ['approver', 'Financial Manager']]) {
+    user.run(id, id);
+    assign.run(id, '2024-01-01', role);
+  }
+  setSession('auditor');
+  expect(() => accounting.approveJournalEntry(reversal.id)).toThrow(/permission/i);
+  setSession('approver');
+  const approved = accounting.approveJournalEntry(reversal.id);
+  expect(() => accounting.postJournalEntry({ id: reversal.id })).toThrow(/approver cannot post/i);
+  setSession('admin');
+  const corrected = accounting.postJournalEntry({ id: reversal.id, expectedVersion: approved.version });
+  expect(corrected.lines?.map((line) => [line.accountId, line.debitAmount, line.creditAmount]))
+    .toEqual(posted.lines?.map((line) => [line.accountId, line.creditAmount, line.debitAmount]));
+  expect(accounting.integrityCheck()).toEqual([]);
+});
+
+it('keeps exact aggregate movements beyond the JavaScript safe integer range (I)', () => {
+  const { year, january } = auditYear();
+  const debit = 999_999_999_999_999;
+  const credit = 999_999_999_999_999;
+  for (let index = 0; index < 120; index += 1) {
+    const draft = journal('2024-01-31', '2024-01-31', year.id, january.id, [
+      { accountCode: '1110', debit, credit: 0 },
+      { accountCode: '4200', debit: 0, credit },
+    ]);
+    accounting.postJournalEntry({ id: draft.id });
+  }
+  const aggregate = db.prepare('SELECT SUM(debit_amount) AS debit, SUM(credit_amount) AS credit FROM journal_entry_lines')
+    .safeIntegers().get();
+  expect(aggregate).toEqual({ debit: 119_999_999_999_999_880n, credit: 119_999_999_999_999_880n });
+  expect(accounting.integrityCheck()).toEqual([]);
+});

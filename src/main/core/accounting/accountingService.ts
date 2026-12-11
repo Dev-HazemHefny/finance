@@ -504,56 +504,59 @@ export class AccountingService {
   }
 
   updateAccount(id: string, patch: AccountUpdateInput): Account {
-    const { user } = requireSession('accounts.update');
-    const current = this.accountRow(id);
-    const next: AccountRow = {
-      ...current,
-      ...(patch.code !== undefined ? { code: patch.code } : {}),
-      ...(patch.nameAr !== undefined ? { nameAr: patch.nameAr } : {}),
-      ...(patch.nameEn !== undefined ? { nameEn: patch.nameEn } : {}),
-      ...(patch.parentId !== undefined ? { parentId: patch.parentId ?? null } : {}),
-      ...(patch.accountType !== undefined ? { accountType: patch.accountType } : {}),
-      ...(patch.subtype !== undefined ? { subtype: patch.subtype } : {}),
-      ...(patch.normalBalance !== undefined ? { normalBalance: patch.normalBalance } : {}),
-      ...(patch.description !== undefined ? { description: patch.description ?? null } : {}),
-      ...(patch.isPosting !== undefined ? { isPosting: patch.isPosting ? 1 : 0 } : {}),
-      ...(patch.isControlAccount !== undefined ? { isControlAccount: patch.isControlAccount ? 1 : 0 } : {}),
-      ...(patch.controlAccountCategory !== undefined ? { controlAccountCategory: patch.controlAccountCategory ?? null } : {}),
-      ...(patch.isActive !== undefined ? { isActive: patch.isActive ? 1 : 0 } : {}),
-      ...(patch.reportGroupId !== undefined ? { reportGroupId: patch.reportGroupId ?? null } : {}),
-    };
-    const hasHistory = this.db.prepare<[string], number>(
-      'SELECT EXISTS(SELECT 1 FROM journal_entry_lines WHERE account_id = ?)',
-    ).pluck().get(id) === 1;
-    if (hasHistory && (
-      (patch.accountType && patch.accountType !== current.accountType)
-      || (patch.normalBalance && patch.normalBalance !== current.normalBalance)
-      || (patch.subtype !== undefined && patch.subtype !== current.subtype)
-      || (patch.reportGroupId !== undefined && patch.reportGroupId !== current.reportGroupId)
-      || (patch.parentId !== undefined && patch.parentId !== current.parentId)
-      || (patch.isPosting !== undefined && patch.isPosting !== (current.isPosting === 1))
-    )) {
-      throw new AccountingError('Financial history prevents unsafe account reclassification or reparenting.');
-    }
-    const parent = next.parentId ? this.accountRow(next.parentId) : undefined;
-    const input: AccountCreateInput = {
-      code: next.code,
-      nameAr: next.nameAr,
-      nameEn: next.nameEn,
-      ...(next.parentId ? { parentId: next.parentId } : {}),
-      accountType: next.accountType,
-      subtype: next.subtype ?? '',
-      normalBalance: next.normalBalance,
-      ...(next.description ? { description: next.description } : {}),
-      isPosting: next.isPosting === 1,
-      isControlAccount: next.isControlAccount === 1,
-      ...(next.controlAccountCategory ? { controlAccountCategory: next.controlAccountCategory as AccountCreateInput['controlAccountCategory'] } : {}),
-      isActive: next.isActive === 1,
-      ...(next.reportGroupId ? { reportGroupId: next.reportGroupId } : {}),
-    };
-    this.validateAccountInput(input, parent);
-    const timestamp = now();
-    const result = this.db.transaction(() => {
+    return this.db.transaction(() => {
+      const { user } = requireSession('accounts.update');
+      const current = this.accountRow(id);
+      if (patch.isActive !== undefined && patch.isActive !== (current.isActive === 1)) {
+        throw new AccountingError('Use the account activation or deactivation operation.');
+      }
+      const next: AccountRow = {
+        ...current,
+        ...(patch.code !== undefined ? { code: patch.code } : {}),
+        ...(patch.nameAr !== undefined ? { nameAr: patch.nameAr } : {}),
+        ...(patch.nameEn !== undefined ? { nameEn: patch.nameEn } : {}),
+        ...(patch.parentId !== undefined ? { parentId: patch.parentId ?? null } : {}),
+        ...(patch.accountType !== undefined ? { accountType: patch.accountType } : {}),
+        ...(patch.subtype !== undefined ? { subtype: patch.subtype } : {}),
+        ...(patch.normalBalance !== undefined ? { normalBalance: patch.normalBalance } : {}),
+        ...(patch.description !== undefined ? { description: patch.description ?? null } : {}),
+        ...(patch.isPosting !== undefined ? { isPosting: patch.isPosting ? 1 : 0 } : {}),
+        ...(patch.isControlAccount !== undefined ? { isControlAccount: patch.isControlAccount ? 1 : 0 } : {}),
+        ...(patch.controlAccountCategory !== undefined ? { controlAccountCategory: patch.controlAccountCategory ?? null } : {}),
+        ...(patch.isActive !== undefined ? { isActive: patch.isActive ? 1 : 0 } : {}),
+        ...(patch.reportGroupId !== undefined ? { reportGroupId: patch.reportGroupId ?? null } : {}),
+      };
+      const hasHistory = this.db.prepare<[string], number>(
+        'SELECT EXISTS(SELECT 1 FROM journal_entry_lines WHERE account_id = ?)',
+      ).pluck().get(id) === 1;
+      if (hasHistory && (
+        (patch.accountType && patch.accountType !== current.accountType)
+        || (patch.normalBalance && patch.normalBalance !== current.normalBalance)
+        || (patch.subtype !== undefined && patch.subtype !== current.subtype)
+        || (patch.reportGroupId !== undefined && patch.reportGroupId !== current.reportGroupId)
+        || (patch.parentId !== undefined && patch.parentId !== current.parentId)
+        || (patch.isPosting !== undefined && patch.isPosting !== (current.isPosting === 1))
+      )) {
+        throw new AccountingError('Financial history prevents unsafe account reclassification or reparenting.');
+      }
+      const parent = next.parentId ? this.accountRow(next.parentId) : undefined;
+      const input: AccountCreateInput = {
+        code: next.code,
+        nameAr: next.nameAr,
+        nameEn: next.nameEn,
+        ...(next.parentId ? { parentId: next.parentId } : {}),
+        accountType: next.accountType,
+        subtype: next.subtype ?? '',
+        normalBalance: next.normalBalance,
+        ...(next.description ? { description: next.description } : {}),
+        isPosting: next.isPosting === 1,
+        isControlAccount: next.isControlAccount === 1,
+        ...(next.controlAccountCategory ? { controlAccountCategory: next.controlAccountCategory as AccountCreateInput['controlAccountCategory'] } : {}),
+        isActive: next.isActive === 1,
+        ...(next.reportGroupId ? { reportGroupId: next.reportGroupId } : {}),
+      };
+      this.validateAccountInput(input, parent);
+      const timestamp = now();
       this.db.prepare(`
         UPDATE accounts SET code = ?, name_ar = ?, name_en = ?, parent_id = ?,
           account_type = ?, subtype = ?, normal_balance = ?, description = ?,
@@ -570,7 +573,6 @@ export class AccountingService {
       this.audit(user.id, 'account_update', 'accounts', 'account', id, current, next);
       return toAccount(this.accountRow(id));
     }).immediate();
-    return result;
   }
 
   setAccountActive(id: string, active: boolean): Account {
@@ -819,26 +821,26 @@ export class AccountingService {
   }
 
   updatePeriodStatus(input: PeriodActionInput, target: 'open' | 'locked' | 'closed'): FiscalPeriod {
-    if (target !== 'open' && !input.reason?.trim()) throw new ValidationError('A reason is required for this period action.');
-    if (target === 'open' && !input.reason?.trim()) throw new ValidationError('A reopening reason is required.');
-    const row = this.db.prepare<[string], FiscalPeriodRow>(`
-      SELECT id, fiscal_year_id AS fiscalYearId, name, sequence, start_date AS startDate,
-             end_date AS endDate, status, locked_by_id AS lockedById,
-             locked_at AS lockedAt, lock_reason AS lockReason,
-             closed_by_id AS closedById, closed_at AS closedAt,
-             reopened_by_id AS reopenedById, reopened_at AS reopenedAt,
-             reopen_reason AS reopenReason, created_at AS createdAt, updated_at AS updatedAt
-      FROM fiscal_periods WHERE id = ?
-    `).get(input.id);
-    if (!row) throw new NotFoundError('Accounting period');
-    const permission = target === 'open'
-      ? (row.status === 'closed' ? 'periods.reopen' : 'periods.unlock')
-      : target === 'locked' ? 'periods.lock' : 'periods.close';
-    const { user } = requireSession(permission);
-    if (row.status === target) return toFiscalPeriod(row);
-    if (row.status === 'closed' && target !== 'open') throw new AccountingError('Closed periods can only be reopened.');
-    const timestamp = now();
     return this.db.transaction(() => {
+      if (target !== 'open' && !input.reason?.trim()) throw new ValidationError('A reason is required for this period action.');
+      if (target === 'open' && !input.reason?.trim()) throw new ValidationError('A reopening reason is required.');
+      const row = this.db.prepare<[string], FiscalPeriodRow>(`
+        SELECT id, fiscal_year_id AS fiscalYearId, name, sequence, start_date AS startDate,
+               end_date AS endDate, status, locked_by_id AS lockedById,
+               locked_at AS lockedAt, lock_reason AS lockReason,
+               closed_by_id AS closedById, closed_at AS closedAt,
+               reopened_by_id AS reopenedById, reopened_at AS reopenedAt,
+               reopen_reason AS reopenReason, created_at AS createdAt, updated_at AS updatedAt
+        FROM fiscal_periods WHERE id = ?
+      `).get(input.id);
+      if (!row) throw new NotFoundError('Accounting period');
+      const permission = target === 'open'
+        ? (row.status === 'closed' ? 'periods.reopen' : 'periods.unlock')
+        : target === 'locked' ? 'periods.lock' : 'periods.close';
+      const { user } = requireSession(permission);
+      if (row.status === target) return toFiscalPeriod(row);
+      if (row.status === 'closed' && target !== 'open') throw new AccountingError('Closed periods can only be reopened.');
+      const timestamp = now();
       if (target === 'locked') {
         this.db.prepare(`
           UPDATE fiscal_periods SET status = 'locked', locked_by_id = ?, locked_at = ?, lock_reason = ?, updated_at = ?
@@ -855,7 +857,7 @@ export class AccountingService {
           WHERE id = ?
         `).run(user.id, timestamp, input.reason, timestamp, input.id);
       }
-      this.audit(user.id, `period_${target}`, 'periods', 'fiscal_period', input.id, row, { status: target, reason: input.reason });
+      this.audit(user.id, `period_${target}`, 'periods', 'fiscal_period', input.id, row, { status: target, reason: input.reason }, 'success', input.reason);
       const updated = this.db.prepare<[string], FiscalPeriodRow>(`
         SELECT id, fiscal_year_id AS fiscalYearId, name, sequence, start_date AS startDate,
                end_date AS endDate, status, locked_by_id AS lockedById,
@@ -979,7 +981,7 @@ export class AccountingService {
     return period;
   }
 
-  private validateLines(lines: JournalEntryDraftInput['lines'], allowEmpty: boolean): { debit: bigint; credit: bigint } {
+  private validateLines(lines: JournalEntryDraftInput['lines'], allowEmpty: boolean, reversal = false): { debit: bigint; credit: bigint } {
     if (!allowEmpty && lines.length < 2) throw new ValidationError('A journal entry requires at least two lines.');
     const lineNumbers = new Set<number>();
     let debit = 0n;
@@ -999,19 +1001,11 @@ export class AccountingService {
         throw new ValidationError('Journal line amount exceeds the supported maximum.');
       }
       const account = this.accountRow(line.accountId);
-      if (!account.isActive || account.isPosting !== 1) {
+      if (account.isPosting !== 1 || (!reversal && !account.isActive)) {
         throw new AccountingError('Every journal line must use an active posting account.');
       }
       if (account.isControlAccount === 1) {
-        if (account.controlAccountCategory === 'accounts_receivable' && !line.customerId) {
-          throw new AccountingError('Accounts receivable control entries require a customer reference.');
-        }
-        if (account.controlAccountCategory === 'accounts_payable' && !line.supplierId) {
-          throw new AccountingError('Accounts payable control entries require a supplier reference.');
-        }
-        if (!account.controlAccountCategory) {
-          throw new AccountingError('Control account category is missing.');
-        }
+        if (!reversal) throw new AccountingError('Control accounts require a supported subsidiary ledger workflow.');
       } else if (line.customerId || line.supplierId) {
         throw new AccountingError('Customer or supplier references are only valid for control accounts.');
       }
@@ -1042,17 +1036,18 @@ export class AccountingService {
   }
 
   createJournalDraft(input: JournalEntryDraftInput): JournalEntry {
-    const { user } = requireSession('journal_entries.create');
-    assertIsoDate(input.entryDate, 'Entry date');
-    const period = this.resolvePeriod(input.accountingEffectiveDate);
-    if (period.fiscalYearId !== input.fiscalYearId || period.id !== input.fiscalPeriodId) {
-      throw new ValidationError('Fiscal year and period do not match the accounting effective date.');
-    }
-    const totals = this.validateLines(input.lines, true);
-    const timestamp = now();
-    const id = crypto.randomUUID();
-    const entryNumber = `DRAFT-${id}`;
     return this.db.transaction(() => {
+      const { user } = requireSession('journal_entries.create');
+      this.assertManualEntryType(input.entryType);
+      assertIsoDate(input.entryDate, 'Entry date');
+      const period = this.resolvePeriod(input.accountingEffectiveDate);
+      if (period.fiscalYearId !== input.fiscalYearId || period.id !== input.fiscalPeriodId) {
+        throw new ValidationError('Fiscal year and period do not match the accounting effective date.');
+      }
+      const totals = this.validateLines(input.lines, true);
+      const timestamp = now();
+      const id = crypto.randomUUID();
+      const entryNumber = `DRAFT-${id}`;
       this.db.prepare(`
         INSERT INTO journal_entries (
           id, entry_number, entry_date, posting_date, effective_date,
@@ -1076,20 +1071,33 @@ export class AccountingService {
     }).immediate();
   }
 
-  updateJournalDraft(id: string, input: JournalEntryDraftInput): JournalEntry {
+  private assertManualEntryType(type: JournalEntryDraftInput['entryType']): void {
+    if (type !== 'general' && type !== 'adjustment') {
+      throw new AccountingError('This entry type requires a dedicated accounting workflow.');
+    }
+  }
+
+  updateJournalDraft(id: string, input: JournalEntryDraftInput, expectedVersion?: number): JournalEntry {
     const { user } = requireSession('journal_entries.update');
-    const current = this.journalRow(id);
-    if (current.status !== 'draft' && current.status !== 'approved') {
-      throw new AccountingError('Only draft or approved entries can be edited.');
-    }
-    assertIsoDate(input.entryDate, 'Entry date');
-    const period = this.resolvePeriod(input.accountingEffectiveDate);
-    if (period.fiscalYearId !== input.fiscalYearId || period.id !== input.fiscalPeriodId) {
-      throw new ValidationError('Fiscal year and period do not match the accounting effective date.');
-    }
-    const totals = this.validateLines(input.lines, true);
-    const timestamp = now();
+    this.assertManualEntryType(input.entryType);
     return this.db.transaction(() => {
+      const current = this.journalRow(id);
+      if (current.source !== 'manual' || current.reversalOfId) {
+        throw new AccountingError('System-generated journals cannot be edited manually.');
+      }
+      if (expectedVersion !== undefined && current.version !== expectedVersion) {
+        throw new AccountingError('Journal entry changed since it was loaded.');
+      }
+      if (current.status !== 'draft' && current.status !== 'approved') {
+        throw new AccountingError('Only draft or approved entries can be edited.');
+      }
+      assertIsoDate(input.entryDate, 'Entry date');
+      const period = this.resolvePeriod(input.accountingEffectiveDate);
+      if (period.fiscalYearId !== input.fiscalYearId || period.id !== input.fiscalPeriodId) {
+        throw new ValidationError('Fiscal year and period do not match the accounting effective date.');
+      }
+      const totals = this.validateLines(input.lines, true);
+      const timestamp = now();
       this.db.prepare(`
         UPDATE journal_entries SET entry_date = ?, posting_date = ?, effective_date = ?,
           fiscal_year_id = ?, fiscal_period_id = ?, entry_type = ?, reference_number = ?,
@@ -1114,10 +1122,10 @@ export class AccountingService {
   }
 
   deleteJournalDraft(id: string): void {
-    const { user } = requireSession('journal_entries.delete');
-    const current = this.journalRow(id);
-    if (current.status !== 'draft') throw new AccountingError('Only draft entries can be deleted.');
     this.db.transaction(() => {
+      const { user } = requireSession('journal_entries.delete');
+      const current = this.journalRow(id);
+      if (current.status !== 'draft') throw new AccountingError('Only draft entries can be deleted.');
       this.db.prepare('DELETE FROM journal_entries WHERE id = ?').run(id);
       this.audit(user.id, 'journal_delete', 'journal_entries', 'journal_entry', id, current, undefined);
     }).immediate();
@@ -1125,35 +1133,40 @@ export class AccountingService {
 
   duplicateJournalEntry(id: string): JournalEntry {
     const { user } = requireSession('journal_entries.create');
-    const original = this.journalRow(id);
-    const input: JournalEntryDraftInput = {
-      entryDate: original.entryDate,
-      accountingEffectiveDate: original.effectiveDate,
-      fiscalYearId: original.fiscalYearId,
-      fiscalPeriodId: original.fiscalPeriodId,
-      entryType: original.entryType,
-      ...(original.referenceNumber ? { referenceNumber: original.referenceNumber } : {}),
-      ...(original.description ? { description: original.description } : {}),
-      lines: this.journalLines(id).map((line) => ({
-        lineNumber: line.lineNumber,
-        accountId: line.accountId,
-        ...(line.description ? { description: line.description } : {}),
-        debitAmount: line.debitAmount,
-        creditAmount: line.creditAmount,
-        ...(line.customerId ? { customerId: line.customerId } : {}),
-        ...(line.supplierId ? { supplierId: line.supplierId } : {}),
-        ...(line.reference ? { reference: line.reference } : {}),
-      })),
-    };
-    const duplicate = this.createJournalDraft(input);
-    this.audit(user.id, 'journal_duplicate', 'journal_entries', 'journal_entry', duplicate.id, original, { sourceId: id });
-    return duplicate;
+    return this.db.transaction(() => {
+      const original = this.journalRow(id);
+      const input: JournalEntryDraftInput = {
+        entryDate: original.entryDate,
+        accountingEffectiveDate: original.effectiveDate,
+        fiscalYearId: original.fiscalYearId,
+        fiscalPeriodId: original.fiscalPeriodId,
+        entryType: original.entryType,
+        ...(original.referenceNumber ? { referenceNumber: original.referenceNumber } : {}),
+        ...(original.description ? { description: original.description } : {}),
+        lines: this.journalLines(id).map((line) => ({
+          lineNumber: line.lineNumber,
+          accountId: line.accountId,
+          ...(line.description ? { description: line.description } : {}),
+          debitAmount: line.debitAmount,
+          creditAmount: line.creditAmount,
+          ...(line.customerId ? { customerId: line.customerId } : {}),
+          ...(line.supplierId ? { supplierId: line.supplierId } : {}),
+          ...(line.reference ? { reference: line.reference } : {}),
+        })),
+      };
+      const duplicate = this.createJournalDraft(input);
+      this.audit(user.id, 'journal_duplicate', 'journal_entries', 'journal_entry', duplicate.id, original, { sourceId: id });
+      return duplicate;
+    }).immediate();
   }
 
   validateJournalEntry(id: string): { valid: boolean; errors: string[]; difference: number } {
     requireSession('journal_entries.view');
-    const entry = this.journalRow(id);
-    const lines = this.journalLines(id);
+    return this.validateStoredJournal(this.journalRow(id));
+  }
+
+  private validateStoredJournal(entry: JournalEntryRow): { valid: boolean; errors: string[]; difference: number } {
+    const lines = this.journalLines(entry.id);
     const errors: string[] = [];
     if (lines.length < 2) errors.push('A journal entry requires at least two lines.');
     try {
@@ -1166,15 +1179,15 @@ export class AccountingService {
         ...(line.customerId ? { customerId: line.customerId } : {}),
         ...(line.supplierId ? { supplierId: line.supplierId } : {}),
         ...(line.reference ? { reference: line.reference } : {}),
-      })), false);
+      })), false, entry.reversalOfId !== null || entry.status === 'posted' || entry.status === 'reversed');
       if (totals.debit !== totals.credit) {
         errors.push('Total debit must equal total credit.');
       }
       if (totals.debit <= 0n) errors.push('Journal totals must be greater than zero.');
-      if (entry.status === 'posted' && Number(totals.debit) !== entry.totalDebit) {
+      if (Number(totals.debit) !== entry.totalDebit) {
         errors.push('Header debit total does not match journal lines.');
       }
-      if (entry.status === 'posted' && Number(totals.credit) !== entry.totalCredit) {
+      if (Number(totals.credit) !== entry.totalCredit) {
         errors.push('Header credit total does not match journal lines.');
       }
       return {
@@ -1189,16 +1202,16 @@ export class AccountingService {
   }
 
   approveJournalEntry(id: string): JournalEntry {
-    const { user } = requireSession('journal_entries.approve');
-    const current = this.journalRow(id);
-    if (current.status !== 'draft') throw new AccountingError('Only draft entries can be approved.');
-    const validation = this.validateJournalEntry(id);
-    if (!validation.valid) throw new UnbalancedEntryError(validation.difference);
-    if (this.setting('journal.segregation_of_duties') === 'true' && current.createdById === user.id) {
-      throw new AccountingError('The journal creator cannot approve their own entry.');
-    }
-    const timestamp = now();
     return this.db.transaction(() => {
+      const { user } = requireSession('journal_entries.approve');
+      const current = this.journalRow(id);
+      if (current.status !== 'draft') throw new AccountingError('Only draft entries can be approved.');
+      const validation = this.validateStoredJournal(current);
+      if (!validation.valid) throw new UnbalancedEntryError(validation.difference);
+      if ((current.reversalOfId || this.setting('journal.segregation_of_duties') === 'true') && current.createdById === user.id) {
+        throw new AccountingError('The journal creator cannot approve their own entry.');
+      }
+      const timestamp = now();
       this.db.prepare(`
         UPDATE journal_entries SET status = 'approved', approved_by_id = ?, approved_at = ?, version = version + 1, updated_at = ?
         WHERE id = ?
@@ -1209,11 +1222,11 @@ export class AccountingService {
   }
 
   returnJournalForEditing(id: string): JournalEntry {
-    const { user } = requireSession('journal_entries.return_for_editing');
-    const current = this.journalRow(id);
-    if (current.status !== 'approved') throw new AccountingError('Only approved entries can be returned for editing.');
-    const timestamp = now();
     return this.db.transaction(() => {
+      const { user } = requireSession('journal_entries.return_for_editing');
+      const current = this.journalRow(id);
+      if (current.status !== 'approved') throw new AccountingError('Only approved entries can be returned for editing.');
+      const timestamp = now();
       this.db.prepare(`
         UPDATE journal_entries SET status = 'draft', approved_by_id = NULL, approved_at = NULL, version = version + 1, updated_at = ?
         WHERE id = ?
@@ -1250,8 +1263,8 @@ export class AccountingService {
       throw new ValidationError('The current accounting currency is fixed to EGP.');
     }
     if (key === 'journal.number_format'
-      && (!value.includes('{sequence}') && !value.includes('{sequence:6'))) {
-      throw new ValidationError('Journal number format must include a sequence placeholder.');
+      && !/^(?:[^{}]|\{year\})*\{sequence(?::6)?\}(?:[^{}]|\{year\})*$/.test(value)) {
+      throw new ValidationError('Journal number format must contain one {sequence} or {sequence:6} placeholder.');
     }
     const previous = this.setting(key);
     const timestamp = now();
@@ -1274,119 +1287,130 @@ export class AccountingService {
     if (!year) throw new NotFoundError('Fiscal year');
     const format = this.setting('journal.number_format');
     const prefix = format.split('{')[0] ?? 'JV-';
-    const sequenceId = crypto.randomUUID();
-    this.db.prepare(`
+    const increment = this.db.prepare<[string, string, string, string, string], { last_number: bigint }>(`
       INSERT INTO journal_entry_sequences (id, prefix, fiscal_year_id, last_number, created_at, updated_at)
       VALUES (?, ?, ?, 1, ?, ?)
       ON CONFLICT(prefix, fiscal_year_id) DO UPDATE SET
-        last_number = last_number + 1,
-        updated_at = excluded.updated_at
-    `).run(sequenceId, prefix, fiscalYearId, now(), now());
-    const sequence = this.db.prepare<[string, string], number>(
-      'SELECT last_number FROM journal_entry_sequences WHERE prefix = ? AND fiscal_year_id = ?',
-    ).pluck().get(prefix, fiscalYearId);
-    if (!sequence) throw new AccountingError('Journal sequence allocation failed.');
+        last_number = last_number + 1, updated_at = excluded.updated_at
+      WHERE last_number < 9223372036854775807
+      RETURNING last_number
+    `).safeIntegers();
+    const inUse = this.db.prepare<[string], number>('SELECT EXISTS(SELECT 1 FROM journal_entries WHERE entry_number = ?)').pluck();
+    const timestamp = now();
     const yearValue = year.startDate.slice(0, 4);
-    return format
-      .replace('{year}', yearValue)
-      .replace('{sequence:6}', String(sequence).padStart(6, '0'))
-      .replace('{sequence}', String(sequence));
+    for (;;) {
+      const sequence = increment.get(crypto.randomUUID(), prefix, fiscalYearId, timestamp, timestamp)?.last_number;
+      if (sequence === undefined) throw new AccountingError('Journal sequence is exhausted.');
+      const candidate = format
+        .replaceAll('{year}', yearValue)
+        .replace('{sequence:6}', sequence.toString().padStart(6, '0'))
+        .replace('{sequence}', sequence.toString());
+      if (!inUse.get(candidate)) return candidate;
+    }
+  }
+
+  private replayJournalRequest(key: string | undefined, operation: string, entityId: string, request: string): JournalEntry | undefined {
+    if (!key) return undefined;
+    const existing = this.db.prepare<[string], { operation: string; entityId: string; requestJson: string | null; responseJson: string }>(`
+      SELECT operation, entity_id AS entityId, request_json AS requestJson, response_json AS responseJson
+      FROM accounting_idempotency WHERE request_key = ?
+    `).get(key);
+    if (!existing) return undefined;
+    if (existing.operation !== operation || existing.entityId !== entityId
+      || (existing.requestJson !== null && existing.requestJson !== request)) {
+      throw new DuplicatePostingError('Idempotency key conflicts with another journal request.');
+    }
+    return JSON.parse(existing.responseJson) as JournalEntry;
+  }
+
+  private rememberJournalRequest(key: string | undefined, operation: string, entityId: string, request: string, result: JournalEntry): void {
+    if (!key) return;
+    this.db.prepare(`
+      INSERT INTO accounting_idempotency (request_key, operation, entity_id, request_json, response_json, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(key, operation, entityId, request, JSON.stringify(result), now());
   }
 
   postJournalEntry(input: JournalPostInput): JournalEntry {
-    const { user } = requireSession('journal_entries.post');
-    const idempotencyKey = input.idempotencyKey;
-    if (idempotencyKey) {
-      const existing = this.db.prepare<[string], { entityId: string; responseJson: string }>(`
-        SELECT entity_id AS entityId, response_json AS responseJson
-        FROM accounting_idempotency WHERE request_key = ? AND operation = 'journal_post'
-      `).get(idempotencyKey);
-      if (existing) {
-        if (existing.entityId !== input.id) throw new DuplicatePostingError('Idempotency key conflicts with another journal entry.');
-        return JSON.parse(existing.responseJson) as JournalEntry;
-      }
-    }
     return this.db.transaction(() => {
+      const { user } = requireSession('journal_entries.post');
+      const request = '[]';
+      const replay = this.replayJournalRequest(input.idempotencyKey, 'journal_post', input.id, request);
+      if (replay) return replay;
       const current = this.journalRow(input.id);
-      if (current.status === 'posted') return toJournalEntry(current, this.journalLines(input.id));
-      if (current.status !== 'draft' && current.status !== 'approved') {
-        throw new AccountingError('Only draft or approved entries can be posted.');
-      }
-      if (input.expectedVersion !== undefined && input.expectedVersion !== current.version) {
-        throw new AccountingError('Journal entry changed since it was loaded.');
-      }
-      const approvalRequired = this.setting('journal.approval_required') === 'true';
-      if (approvalRequired && current.status !== 'approved') {
-        throw new AccountingError('Journal approval is required before posting.');
-      }
-      if (approvalRequired && current.approvedById === user.id
-        && this.setting('journal.segregation_of_duties') === 'true') {
-        throw new AccountingError('The approver cannot post their own journal entry.');
-      }
-      const validation = this.validateJournalEntry(input.id);
-      if (!validation.valid) throw new UnbalancedEntryError(validation.difference);
-      const period = this.db.prepare<[string], FiscalPeriodRow>(`
-        SELECT id, fiscal_year_id AS fiscalYearId, name, sequence,
-               start_date AS startDate, end_date AS endDate, status,
-               locked_by_id AS lockedById, locked_at AS lockedAt, lock_reason AS lockReason,
-               closed_by_id AS closedById, closed_at AS closedAt,
-               reopened_by_id AS reopenedById, reopened_at AS reopenedAt,
-               reopen_reason AS reopenReason, created_at AS createdAt, updated_at AS updatedAt
-        FROM fiscal_periods WHERE id = ?
-      `).get(current.fiscalPeriodId);
-      if (!period || period.fiscalYearId !== current.fiscalYearId) {
-        throw new AccountingError('Journal entry has an invalid fiscal period.');
-      }
-      if (period.status === 'locked' || period.status === 'closed') throw new PeriodLockedError(period.name);
-      if (current.effectiveDate < period.startDate || current.effectiveDate > period.endDate) {
-        throw new AccountingError('Accounting effective date is outside its assigned period.');
-      }
-      if (current.sourceReference) {
-        const duplicate = this.db.prepare<[string, string], number>(`
-          SELECT EXISTS(
-            SELECT 1 FROM journal_entries
-            WHERE source_document_key = ? AND id <> ?
-          )
-        `).pluck().get(current.sourceReference, current.id);
-        if (duplicate) throw new DuplicatePostingError('Source document has already been posted.');
-      }
-      const entryNumber = this.allocateJournalNumber(current.fiscalYearId);
-      const timestamp = now();
-      this.db.prepare(`
-        UPDATE journal_entries SET entry_number = ?, status = 'posted',
-          source_document_key = ?, posted_by_id = ?, posted_at = ?, version = version + 1, updated_at = ?
-        WHERE id = ?
-      `).run(entryNumber, current.sourceReference ?? null, user.id, timestamp, timestamp, input.id);
-      const posted = toJournalEntry(this.journalRow(input.id), this.journalLines(input.id));
-      this.audit(user.id, 'journal_post', 'journal_entries', 'journal_entry', input.id, current, {
-        status: 'posted', entryNumber, postedAt: timestamp,
-      });
-      if (idempotencyKey) {
-        this.db.prepare(`
-          INSERT INTO accounting_idempotency (
-            request_key, operation, entity_id, response_json, created_at
-          ) VALUES (?, 'journal_post', ?, ?, ?)
-        `).run(idempotencyKey, input.id, JSON.stringify(posted), timestamp);
-      }
-      return posted;
+      const result = current.status === 'posted'
+        ? toJournalEntry(current, this.journalLines(input.id))
+        : this.postDraft(current, user.id, input.expectedVersion);
+      this.rememberJournalRequest(input.idempotencyKey, 'journal_post', input.id, request, result);
+      return result;
     }).immediate();
   }
 
-  reverseJournalEntry(input: JournalReverseInput): JournalEntry {
-    const { user } = requireSession('journal_entries.reverse');
-    if (!input.reason.trim()) throw new ValidationError('A reversal reason is required.');
-    assertIsoDate(input.effectiveDate, 'Reversal effective date');
-    if (input.idempotencyKey) {
-      const existing = this.db.prepare<[string], { entityId: string; responseJson: string }>(`
-        SELECT entity_id AS entityId, response_json AS responseJson
-        FROM accounting_idempotency WHERE request_key = ? AND operation = 'journal_reverse'
-      `).get(input.idempotencyKey);
-      if (existing) {
-        if (existing.entityId !== input.id) throw new DuplicatePostingError('Idempotency key conflicts with another reversal.');
-        return JSON.parse(existing.responseJson) as JournalEntry;
-      }
+  private requireOpenPostingPeriod(effectiveDate: string): FiscalPeriodRow {
+    const period = this.resolvePeriod(effectiveDate);
+    const year = this.db.prepare<[string], string>('SELECT status FROM fiscal_years WHERE id = ?').pluck().get(period.fiscalYearId);
+    if (period.status !== 'open' || year !== 'open') throw new PeriodLockedError(period.name);
+    return period;
+  }
+
+  private postDraft(current: JournalEntryRow, userId: string, expectedVersion?: number): JournalEntry {
+    if (current.status !== 'draft' && current.status !== 'approved') {
+      throw new AccountingError('Only draft or approved entries can be posted.');
     }
+    if (expectedVersion !== undefined && expectedVersion !== current.version) {
+      throw new AccountingError('Journal entry changed since it was loaded.');
+    }
+    if (!current.reversalOfId) {
+      this.assertManualEntryType(current.entryType);
+      if (current.source !== 'manual') throw new AccountingError('This entry requires a dedicated posting workflow.');
+    }
+    assertIsoDate(current.entryDate, 'Entry date');
+    const approvalRequired = this.setting('journal.approval_required') === 'true';
+    const segregated = this.setting('journal.segregation_of_duties') === 'true';
+    if (approvalRequired && (current.status !== 'approved' || !current.approvedById || !current.approvedAt
+      || ((segregated || current.reversalOfId !== null) && current.approvedById === current.createdById))) {
+      throw new AccountingError('Journal approval is required before posting.');
+    }
+    if (approvalRequired && segregated && current.approvedById === userId) {
+      throw new AccountingError('The approver cannot post their own journal entry.');
+    }
+    const validation = this.validateStoredJournal(current);
+    if (!validation.valid) {
+      if (validation.difference !== 0) throw new UnbalancedEntryError(validation.difference);
+      throw new AccountingError(validation.errors.join(' '));
+    }
+    const period = this.requireOpenPostingPeriod(current.effectiveDate);
+    if (period.id !== current.fiscalPeriodId || period.fiscalYearId !== current.fiscalYearId) {
+      throw new AccountingError('Journal entry has an invalid fiscal period.');
+    }
+    const sourceKey = current.sourceDocumentKey ?? current.sourceReference;
+    if (sourceKey && this.db.prepare<[string, string], number>(`
+      SELECT EXISTS(SELECT 1 FROM journal_entries WHERE source_document_key = ? AND id <> ?)
+    `).pluck().get(sourceKey, current.id)) {
+      throw new DuplicatePostingError('Source document has already been posted.');
+    }
+    const entryNumber = this.allocateJournalNumber(current.fiscalYearId);
+    const timestamp = now();
+    this.db.prepare(`
+      UPDATE journal_entries SET entry_number = ?, status = 'posted',
+        source_document_key = ?, posted_by_id = ?, posted_at = ?, version = version + 1, updated_at = ?
+      WHERE id = ?
+    `).run(entryNumber, sourceKey, userId, timestamp, timestamp, current.id);
+    this.audit(userId, 'journal_post', 'journal_entries', 'journal_entry', current.id, current, {
+      status: 'posted', entryNumber, postedAt: timestamp,
+    });
+    return toJournalEntry(this.journalRow(current.id), this.journalLines(current.id));
+  }
+
+  reverseJournalEntry(input: JournalReverseInput): JournalEntry {
     return this.db.transaction(() => {
+      const { user } = requireSession('journal_entries.reverse');
+      const reason = input.reason.trim();
+      if (!reason) throw new ValidationError('A reversal reason is required.');
+      assertIsoDate(input.effectiveDate, 'Reversal effective date');
+      const request = JSON.stringify([input.effectiveDate, reason]);
+      const replay = this.replayJournalRequest(input.idempotencyKey, 'journal_reverse', input.id, request);
+      if (replay) return replay;
       const original = this.journalRow(input.id);
       if (original.status !== 'posted') throw new AccountingError('Only posted entries can be reversed.');
       if (input.effectiveDate < original.effectiveDate) {
@@ -1395,67 +1419,35 @@ export class AccountingService {
       if (this.db.prepare<[string], number>('SELECT EXISTS(SELECT 1 FROM journal_entries WHERE reversal_of_id = ?)').pluck().get(input.id)) {
         throw new DuplicatePostingError('This journal entry has already been reversed.');
       }
-      const period = this.resolvePeriod(input.effectiveDate);
-      if (period.status !== 'open') throw new PeriodLockedError(period.name);
-      const originalLines = this.journalLines(input.id);
+      const period = this.requireOpenPostingPeriod(input.effectiveDate);
       const reversalId = crypto.randomUUID();
       const timestamp = now();
-      const entryNumber = this.allocateJournalNumber(period.fiscalYearId);
-      const approvalRequired = this.setting('journal.approval_required') === 'true';
-      const status = approvalRequired ? 'approved' : 'posted';
       this.db.prepare(`
         INSERT INTO journal_entries (
           id, entry_number, entry_date, posting_date, effective_date,
           fiscal_year_id, fiscal_period_id, entry_type, reference_number,
-          description, status, source, source_reference, source_document_key,
-          created_by_id, created_at, approved_by_id, approved_at,
-          posted_by_id, posted_at, reversal_of_id, total_debit, total_credit,
-          version, currency, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'reversal', ?, ?, 'draft', 'system', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'EGP', ?)
+          description, status, source, source_reference, created_by_id, created_at,
+          reversal_of_id, total_debit, total_credit, version, currency, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'reversal', ?, ?, 'draft', 'system', ?, ?, ?, ?, ?, ?, 1, ?, ?)
       `).run(
-        reversalId, entryNumber, input.effectiveDate, input.effectiveDate, input.effectiveDate,
+        reversalId, `DRAFT-${reversalId}`, input.effectiveDate, input.effectiveDate, input.effectiveDate,
         period.fiscalYearId, period.id, `REV-${original.entryNumber}`,
-        `Reversal of ${original.entryNumber}: ${input.reason}`,
-        `reversal:${original.id}`, `reversal:${original.id}`, user.id, timestamp,
-        approvalRequired ? user.id : null, approvalRequired ? timestamp : null,
-        approvalRequired ? null : user.id, approvalRequired ? null : timestamp,
-        original.id, original.totalDebit, original.totalCredit, timestamp,
+        `Reversal of ${original.entryNumber}: ${reason}`,
+        `reversal:${original.id}`, user.id, timestamp,
+        original.id, original.totalCredit, original.totalDebit, original.currency, timestamp,
       );
-      const insertLine = this.db.prepare(`
-        INSERT INTO journal_entry_lines (
-          id, journal_entry_id, line_number, account_id, description,
-          debit_amount, credit_amount, customer_id, supplier_id, reference, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const line of originalLines) {
-        insertLine.run(
-          crypto.randomUUID(), reversalId, line.lineNumber, line.accountId,
-          line.description ?? null, line.creditAmount, line.debitAmount,
-          line.customerId ?? null, line.supplierId ?? null, line.reference ?? null, timestamp,
-        );
-      }
-      if (approvalRequired) {
-        this.db.prepare(`
-          UPDATE journal_entries SET status = 'approved', approved_by_id = ?, approved_at = ?, updated_at = ?
-          WHERE id = ?
-        `).run(user.id, timestamp, timestamp, reversalId);
-      } else {
-        this.db.prepare(`
-          UPDATE journal_entries SET status = 'posted', posted_by_id = ?, posted_at = ?, updated_at = ?
-          WHERE id = ?
-        `).run(user.id, timestamp, timestamp, reversalId);
-      }
-      const reversal = toJournalEntry(this.journalRow(reversalId), this.journalLines(reversalId));
+      const lines = this.journalLines(input.id).map((line) => ({
+        ...line, debitAmount: line.creditAmount, creditAmount: line.debitAmount,
+      }));
+      this.writeLines(reversalId, lines);
+      const row = this.journalRow(reversalId);
+      const reversal = this.setting('journal.approval_required') === 'true'
+        ? toJournalEntry(row, this.journalLines(reversalId))
+        : this.postDraft(row, user.id);
       this.audit(user.id, 'journal_reverse', 'journal_entries', 'journal_entry', reversalId, original, {
-        reversalOfId: original.id, effectiveDate: input.effectiveDate, reason: input.reason, status,
-      }, 'success', input.reason);
-      if (input.idempotencyKey) {
-        this.db.prepare(`
-          INSERT INTO accounting_idempotency (
-            request_key, operation, entity_id, response_json, created_at
-          ) VALUES (?, 'journal_reverse', ?, ?, ?)
-        `).run(input.idempotencyKey, input.id, JSON.stringify(reversal), timestamp);
-      }
+        reversalOfId: original.id, effectiveDate: input.effectiveDate, reason, status: reversal.status,
+      }, 'success', reason);
+      this.rememberJournalRequest(input.idempotencyKey, 'journal_reverse', input.id, request, reversal);
       return reversal;
     }).immediate();
   }
@@ -1466,18 +1458,29 @@ export class AccountingService {
     const add = (check: string, severity: IntegrityResult['severity'], entity: string, description: string, remediation: string) => {
       results.push({ check, severity, affectedEntity: entity, description, remediation });
     };
-    const posted = this.db.prepare<[], { id: string; totalDebit: number; totalCredit: number }>(`
+    const posted = this.db.prepare<[], { id: string; totalDebit: bigint | number; totalCredit: bigint | number }>(`
       SELECT id, total_debit AS totalDebit, total_credit AS totalCredit
-      FROM journal_entries WHERE status = 'posted'
-    `).all();
+      FROM journal_entries WHERE status IN ('posted', 'reversed')
+    `).safeIntegers().iterate();
+    const getLines = this.db.prepare<[string], { id: string; debit: bigint | number; credit: bigint | number }>(`
+      SELECT id, debit_amount AS debit, credit_amount AS credit
+      FROM journal_entry_lines WHERE journal_entry_id = ?
+    `).safeIntegers();
     for (const entry of posted) {
-      const lines = this.db.prepare<[string], { debit: number; credit: number; count: number }>(`
-        SELECT COUNT(*) AS count, COALESCE(SUM(debit_amount), 0) AS debit,
-               COALESCE(SUM(credit_amount), 0) AS credit
-        FROM journal_entry_lines WHERE journal_entry_id = ?
-      `).get(entry.id) ?? { debit: 0, credit: 0, count: 0 };
-      if (lines.count < 2) add('posted_minimum_lines', 'error', entry.id, 'Posted entry has fewer than two lines.', 'Review and preserve the historical record; create a corrective reversal.');
-      if (entry.totalDebit !== entry.totalCredit || lines.debit !== entry.totalDebit || lines.credit !== entry.totalCredit) {
+      let debit = 0n;
+      let credit = 0n;
+      let count = 0;
+      for (const line of getLines.iterate(entry.id)) {
+        count += 1;
+        if (typeof line.debit !== 'bigint' || typeof line.credit !== 'bigint') continue;
+        debit += line.debit;
+        credit += line.credit;
+        if (!((line.debit > 0n && line.credit === 0n) || (line.credit > 0n && line.debit === 0n))) {
+          add('invalid_journal_line', 'error', line.id, 'Journal line must have exactly one positive side.', 'Preserve the record and review the original accounting evidence.');
+        }
+      }
+      if (count < 2) add('posted_minimum_lines', 'error', entry.id, 'Posted entry has fewer than two lines.', 'Review and preserve the historical record; create a corrective reversal.');
+      if (debit <= 0n || debit !== credit || debit !== entry.totalDebit || credit !== entry.totalCredit) {
         add('posted_balance', 'error', entry.id, 'Posted entry totals are inconsistent.', 'Do not modify posted history; create a corrective journal entry.');
       }
     }
@@ -1494,9 +1497,14 @@ export class AccountingService {
     for (const row of overlapPeriods) add('period_overlap', 'error', row.id, 'Accounting periods overlap.', 'Correct period boundaries before further posting.');
     const invalidPeriod = this.db.prepare<[], { id: string }>(`
       SELECT j.id FROM journal_entries j
-      JOIN fiscal_periods p ON p.id = j.fiscal_period_id
-      WHERE j.status = 'posted'
-        AND (p.fiscal_year_id <> j.fiscal_year_id OR j.effective_date NOT BETWEEN p.start_date AND p.end_date)
+      LEFT JOIN fiscal_periods p ON p.id = j.fiscal_period_id
+      LEFT JOIN fiscal_years fy ON fy.id = j.fiscal_year_id
+      WHERE j.status IN ('posted', 'reversed')
+        AND (p.id IS NULL OR fy.id IS NULL OR p.fiscal_year_id <> j.fiscal_year_id
+          OR j.effective_date NOT BETWEEN p.start_date AND p.end_date
+          OR j.effective_date NOT BETWEEN fy.start_date AND fy.end_date
+          OR date(j.effective_date, '+0 days') IS NOT j.effective_date
+          OR date(j.entry_date, '+0 days') IS NOT j.entry_date)
     `).all();
     for (const row of invalidPeriod) add('journal_period', 'error', row.id, 'Posted entry is outside its assigned period.', 'Create a corrective journal entry and preserve the original.');
     const invalidLevels = this.db.prepare<[], { id: string }>(`
@@ -1510,6 +1518,15 @@ export class AccountingService {
       WHERE a.level <> levels.level
     `).all();
     for (const row of invalidLevels) add('account_level', 'error', row.id, 'Stored account hierarchy level is incorrect.', 'Recalculate levels from the actual hierarchy.');
+    const disconnected = this.db.prepare<[], { id: string }>(`
+      WITH RECURSIVE rooted(id) AS (
+        SELECT id FROM accounts WHERE parent_id IS NULL
+        UNION
+        SELECT a.id FROM accounts a JOIN rooted ON rooted.id = a.parent_id
+      )
+      SELECT id FROM accounts WHERE id NOT IN (SELECT id FROM rooted)
+    `).all();
+    for (const row of disconnected) add('account_hierarchy', 'error', row.id, 'Account ancestry contains a cycle or a missing parent.', 'Review hierarchy references against the verified chart of accounts.');
     const invalidClassifications = this.db.prepare<[], { id: string }>(`
       SELECT id FROM accounts
       WHERE subtype IS NULL
@@ -1534,19 +1551,25 @@ export class AccountingService {
       SELECT DISTINCT l.account_id AS id
       FROM journal_entry_lines l
       JOIN accounts a ON a.id = l.account_id
-      WHERE a.is_posting = 0
+      JOIN journal_entries j ON j.id = l.journal_entry_id
+      WHERE a.is_posting = 0 AND j.status IN ('posted', 'reversed')
     `).all();
     for (const row of summaryPostings) add('summary_account_posting', 'error', row.id, 'A summary account has historical postings.', 'Preserve history and create a corrective journal entry.');
     const missingControlReferences = this.db.prepare<[], { id: string }>(`
       SELECT l.id FROM journal_entry_lines l
       JOIN accounts a ON a.id = l.account_id
-      WHERE a.is_control_account = 1
-        AND (
-          (a.control_account_category = 'accounts_receivable' AND l.customer_id IS NULL)
-          OR (a.control_account_category = 'accounts_payable' AND l.supplier_id IS NULL)
-        )
+      LEFT JOIN customers c ON c.id = l.customer_id
+      LEFT JOIN suppliers s ON s.id = l.supplier_id
+      JOIN journal_entries j ON j.id = l.journal_entry_id
+      WHERE j.status IN ('posted', 'reversed') AND CASE
+        WHEN a.is_control_account = 0 THEN l.customer_id IS NOT NULL OR l.supplier_id IS NOT NULL
+        WHEN a.control_account_category = 'accounts_receivable' THEN c.id IS NULL OR l.supplier_id IS NOT NULL
+          OR c.receivable_control_account_id IS NOT a.id
+        WHEN a.control_account_category = 'accounts_payable' THEN s.id IS NULL OR l.customer_id IS NOT NULL
+          OR s.payable_control_account_id IS NOT a.id
+        ELSE 1 END
     `).all();
-    for (const row of missingControlReferences) add('control_reference', 'error', row.id, 'Control-account journal line lacks its subsidiary reference.', 'Create a corrective journal entry with the required subsidiary reference.');
+    for (const row of missingControlReferences) add('control_reference', 'error', row.id, 'Journal line has an invalid subsidiary account assignment.', 'Create a corrective journal entry with the required subsidiary reference.');
     const unsafeMoney = this.db.prepare<[], { id: string }>(`
       SELECT id FROM journal_entry_lines
       WHERE typeof(debit_amount) <> 'integer' OR typeof(credit_amount) <> 'integer'

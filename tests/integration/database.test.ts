@@ -70,6 +70,7 @@ it('applies pending migrations in order and seeds without replacing existing dat
   expect(runMigrations(db, root)).toEqual([
     '0002__authorization_indexes.sql',
     '0003__accounting_engine_hardening.sql',
+    '0004__posting_invariants.sql',
   ]);
   expect(runMigrations(db, root)).toEqual([]);
   seedFoundation(db);
@@ -86,6 +87,7 @@ it('applies pending migrations in order and seeds without replacing existing dat
   `).pluck().get()).toBe(db.prepare('SELECT COUNT(*) FROM permissions').pluck().get());
   expect(db.prepare('SELECT filename FROM schema_migrations ORDER BY filename').pluck().all()).toEqual([
     '0001__initial_schema.sql', '0002__authorization_indexes.sql', '0003__accounting_engine_hardening.sql',
+    '0004__posting_invariants.sql',
   ]);
   expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
   expect(() => runMigrations(db, priorRelease)).toThrow('migration history');

@@ -121,41 +121,31 @@ function seedDefaults(db: Database.Database): void {
     'INSERT INTO permissions (id, code, description, module, created_at) VALUES (?, ?, ?, ?, ?) ' +
       'ON CONFLICT(code) DO NOTHING',
   );
+  const newPermissions = new Set<string>();
   for (const [code, module, description] of DEFAULT_PERMISSIONS) {
-    insertPermission.run(crypto.randomUUID(), code, description, module, now);
+    if (insertPermission.run(crypto.randomUUID(), code, description, module, now).changes) newPermissions.add(code);
   }
 
   const insertRole = db.prepare(
     'INSERT INTO roles (id, name, description, is_system, created_at, updated_at) ' +
       'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(name) DO NOTHING',
   );
+  const newRoles = new Set<string>();
   for (const [name, description, isSystem] of DEFAULT_ROLES) {
-    insertRole.run(crypto.randomUUID(), name, description, isSystem, now, now);
+    if (insertRole.run(crypto.randomUUID(), name, description, isSystem, now, now).changes) newRoles.add(name);
   }
 
-  const administrator = db
-    .prepare('SELECT id FROM roles WHERE name = ?')
-    .get('Administrator') as { id: string } | undefined;
-  if (administrator) {
-    const findPermission = db.prepare<[string], { id: string }>('SELECT id FROM permissions WHERE code = ?');
-    const assign = db.prepare(
-      'INSERT OR IGNORE INTO role_permissions (role_id, permission_id, created_at) VALUES (?, ?, ?)',
-    );
-    for (const [code] of DEFAULT_PERMISSIONS) {
-      const permission = findPermission.get(code);
-      if (!permission) throw new Error('Missing foundation permission');
-      assign.run(administrator.id, permission.id, now);
-    }
-  }
-
+  const findRole = db.prepare<[string], string>('SELECT id FROM roles WHERE name = ?').pluck();
+  const assign = db.prepare(`
+    INSERT OR IGNORE INTO role_permissions (role_id, permission_id, created_at)
+    SELECT ?, id, ? FROM permissions WHERE code = ?
+  `);
   for (const [roleName, permissionCodes] of Object.entries(ROLE_PERMISSION_DEFAULTS)) {
-    const role = db.prepare<[string], { id: string }>('SELECT id FROM roles WHERE name = ?').get(roleName);
-    if (!role) continue;
-    const assign = db.prepare(
-      'INSERT OR IGNORE INTO role_permissions (role_id, permission_id, created_at) ' +
-      'SELECT ?, id, ? FROM permissions WHERE code = ?',
-    );
-    for (const code of permissionCodes) assign.run(role.id, now, code);
+    const roleId = findRole.get(roleName);
+    if (!roleId) continue;
+    for (const code of permissionCodes) {
+      if (newRoles.has(roleName) || newPermissions.has(code)) assign.run(roleId, now, code);
+    }
   }
 
   const hasAccountingTables = db.prepare(

@@ -144,7 +144,7 @@ export const FiscalPeriodActionSchema = z.object({
 });
 
 /** Journal entry line */
-export const JournalEntryLineInputSchema = z.object({
+export const JournalEntryLineInputSchema = z.strictObject({
   lineNumber: z.coerce.number().int().nonnegative(),
   accountId: NonEmptyString,
   description: z.string().optional(),
@@ -155,21 +155,18 @@ export const JournalEntryLineInputSchema = z.object({
   reference: z.string().optional(),
 });
 
-export const JournalEntryDraftInputSchema = z.object({
+export const JournalEntryDraftInputSchema = z.strictObject({
   entryDate: DateString,
   accountingEffectiveDate: DateString,
   fiscalYearId: NonEmptyString,
   fiscalPeriodId: NonEmptyString,
-  entryType: z.enum([
-    'general', 'opening', 'sales', 'purchase', 'receipt', 'payment',
-    'adjustment', 'transfer', 'closing', 'reversal',
-  ]),
+  entryType: z.enum(['general', 'adjustment']),
   referenceNumber: z.string().optional(),
   description: z.string().optional(),
   lines: z.array(JournalEntryLineInputSchema),
 });
 
-export const JournalEntryCreateRequestSchema = z.object({
+export const JournalEntryCreateRequestSchema = z.strictObject({
   entry: JournalEntryDraftInputSchema,
 });
 
@@ -187,13 +184,13 @@ export const JournalEntryListSchema = ListRequestSchema.extend({
   toDate: DateString.optional(),
 });
 
-export const JournalEntryPostSchema = z.object({
+export const JournalEntryPostSchema = z.strictObject({
   id: NonEmptyString,
   expectedVersion: z.number().int().positive().optional(),
   idempotencyKey: z.string().min(1).max(128).optional(),
 });
 
-export const JournalEntryReverseSchema = z.object({
+export const JournalEntryReverseSchema = z.strictObject({
   id: NonEmptyString,
   effectiveDate: DateString,
   reason: NonEmptyString.max(500),

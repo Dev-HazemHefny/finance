@@ -17,6 +17,12 @@ type PageProps = {
   locale: 'ar' | 'en';
 };
 
+function formatJournalAmount(amount: number | bigint): string {
+  const minorUnits = BigInt(amount);
+  const absolute = minorUnits < 0n ? -minorUnits : minorUnits;
+  return `${minorUnits < 0n ? '-' : ''}${absolute / 100n}.${(absolute % 100n).toString().padStart(2, '0')}`;
+}
+
 type JournalLineDraft = {
   accountId: string;
   description: string;
@@ -26,6 +32,7 @@ type JournalLineDraft = {
 
 const labels = {
   en: {
+    reason: 'Reason',
     accounts: 'Chart of Accounts', template: 'Initialize account template', tree: 'Tree', table: 'Table',
     search: 'Search', type: 'Account type', active: 'Active status', posting: 'Posting eligibility',
     all: 'All', activeYes: 'Active', inactive: 'Inactive', postingYes: 'Posting', summary: 'Summary',
@@ -49,6 +56,7 @@ const labels = {
     settings: 'Accounting settings', approval: 'Mandatory approval', segregation: 'Segregation of duties',
   },
   ar: {
+    reason: '\u0627\u0644\u0633\u0628\u0628',
     accounts: 'شجرة الحسابات', template: 'تهيئة قالب الحسابات', tree: 'شجرة', table: 'جدول',
     search: 'بحث', type: 'نوع الحساب', active: 'الحالة', posting: 'أهلية الترحيل',
     all: 'الكل', activeYes: 'نشط', inactive: 'غير نشط', postingYes: 'مرحّل', summary: 'ملخص',
@@ -175,7 +183,7 @@ export function AccountsPage({ locale }: PageProps) {
     setBusy(true);
     try {
       if (editing) {
-        await invoke(channels.ACCOUNTS_UPDATE, { id: editing.id, patch: input });
+        await invoke(channels.ACCOUNTS_UPDATE, { id: editing.id, patch: { ...input, isActive: editing.isActive, parentId: input.parentId ?? null, controlAccountCategory: input.controlAccountCategory ?? null } });
       } else {
         await invoke(channels.ACCOUNTS_CREATE, input);
       }
@@ -316,6 +324,7 @@ export function FiscalPeriodsPage({ locale }: PageProps) {
   const [years, setYears] = useState<FiscalYear[]>([]);
   const [periods, setPeriods] = useState<FiscalPeriod[]>([]);
   const [selectedYear, setSelectedYear] = useState('');
+  const [periodAction, setPeriodAction] = useState<{ period: FiscalPeriod; target: 'locked' | 'closed' | 'open' } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -366,16 +375,19 @@ export function FiscalPeriodsPage({ locale }: PageProps) {
     }
   }
 
-  async function changePeriod(period: FiscalPeriod, target: 'locked' | 'closed' | 'open') {
-    const action = target === 'locked' ? copy.lock : target === 'closed' ? copy.close : period.status === 'closed' ? copy.reopen : copy.unlock;
-    const reason = window.prompt(`${action} — ${copy.description}`);
-    if (!reason?.trim() || !window.confirm(`${action}: ${period.name}?`)) return;
+  async function changePeriod(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!periodAction) return;
+    const { period, target } = periodAction;
+    const reason = String(new FormData(event.currentTarget).get('reason') ?? '').trim();
+    if (!reason) return;
     const channel = target === 'locked' ? channels.FISCAL_PERIODS_LOCK
       : target === 'closed' ? channels.FISCAL_PERIODS_CLOSE
         : period.status === 'closed' ? channels.FISCAL_PERIODS_REOPEN : channels.FISCAL_PERIODS_UNLOCK;
     setBusy(true);
     try {
       await invoke(channel, { id: period.id, reason });
+      setPeriodAction(null);
       setPeriods(await invoke(channels.FISCAL_PERIODS_LIST, { fiscalYearId: selectedYear }));
     } catch (actionError) {
       setError(errorMessage(actionError));
@@ -402,16 +414,26 @@ export function FiscalPeriodsPage({ locale }: PageProps) {
       {permissions.includes('periods.create') && <button className="rounded border px-3 py-2" onClick={() => void generate()}>{copy.generate}</button>}
     </div>
     {busy && <p role="status">{copy.loading}</p>}
+    {periodAction && <form onSubmit={changePeriod} className="my-4 grid gap-3 rounded border p-4">
+      <p>{periodAction.period.name}</p>
+      <label>{copy.reason}<input name="reason" required maxLength={500} className="field-input" /></label>
+      <div className="flex gap-3">
+        <button disabled={busy} className="rounded bg-sky-700 px-3 py-2 text-white">
+          {periodAction.target === 'locked' ? copy.lock : periodAction.target === 'closed' ? copy.close : periodAction.period.status === 'closed' ? copy.reopen : copy.unlock}
+        </button>
+        <button type="button" onClick={() => setPeriodAction(null)}>{copy.cancel}</button>
+      </div>
+    </form>}
     <div className="overflow-x-auto"><table className="w-full text-sm">
       <thead><tr className="border-b"><th className="p-2">{copy.period}</th><th>{copy.startDate}</th><th>{copy.endDate}</th><th>{copy.status}</th><th /></tr></thead>
       <tbody>{periods.map((period) => <tr key={period.id} className="border-b">
         <td className="p-2">{period.name}{today >= period.startDate && today <= period.endDate && <span className="ms-2 text-xs text-sky-700">{copy.current}</span>}</td>
         <td>{period.startDate}</td><td>{period.endDate}</td><td><StatusBadge status={period.status} /></td>
         <td className="flex gap-2 p-2">
-          {period.status === 'open' && permissions.includes('periods.lock') && <button onClick={() => void changePeriod(period, 'locked')}>{copy.lock}</button>}
-          {period.status === 'open' && permissions.includes('periods.close') && <button onClick={() => void changePeriod(period, 'closed')}>{copy.close}</button>}
-          {period.status === 'locked' && permissions.includes('periods.unlock') && <button onClick={() => void changePeriod(period, 'open')}>{copy.unlock}</button>}
-          {period.status === 'closed' && permissions.includes('periods.reopen') && <button onClick={() => void changePeriod(period, 'open')}>{copy.reopen}</button>}
+          {period.status === 'open' && permissions.includes('periods.lock') && <button onClick={() => setPeriodAction({ period, target: 'locked' })}>{copy.lock}</button>}
+          {period.status === 'open' && permissions.includes('periods.close') && <button onClick={() => setPeriodAction({ period, target: 'closed' })}>{copy.close}</button>}
+          {period.status === 'locked' && permissions.includes('periods.unlock') && <button onClick={() => setPeriodAction({ period, target: 'open' })}>{copy.unlock}</button>}
+          {period.status === 'closed' && permissions.includes('periods.reopen') && <button onClick={() => setPeriodAction({ period, target: 'open' })}>{copy.reopen}</button>}
         </td>
       </tr>)}</tbody>
     </table></div>
@@ -435,13 +457,16 @@ function JournalForm({
     ...(initial?.lines?.map((line) => ({
       accountId: line.accountId,
       description: line.description ?? '',
-      debit: line.debitAmount ? (line.debitAmount / 100).toFixed(2) : '',
-      credit: line.creditAmount ? (line.creditAmount / 100).toFixed(2) : '',
+      debit: line.debitAmount ? formatJournalAmount(line.debitAmount) : '',
+      credit: line.creditAmount ? formatJournalAmount(line.creditAmount) : '',
     })) ?? [
       { accountId: '', description: '', debit: '', credit: '' },
       { accountId: '', description: '', debit: '', credit: '' },
     ]),
   ]);
+  function updateLine(index: number, patch: Partial<JournalLineDraft>) {
+    setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, ...patch } : line));
+  }
   const [effectiveDate, setEffectiveDate] = useState(initial?.accountingEffectiveDate ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -468,7 +493,9 @@ function JournalForm({
     }
     const form = new FormData(event.currentTarget);
     const fiscalYear = period.fiscalYearId;
-    const parsedLines = lines.map((line, index) => ({
+    const parsedLines = lines
+      .filter((line) => line.accountId || line.description.trim() || line.debit.trim() || line.credit.trim())
+      .map((line, index) => ({
       lineNumber: index + 1,
       accountId: line.accountId,
       ...(line.description ? { description: line.description } : {}),
@@ -488,7 +515,7 @@ function JournalForm({
           lines: parsedLines,
         };
       if (initial) {
-        await invoke(channels.JOURNAL_ENTRIES_UPDATE_DRAFT, { id: initial.id, entry });
+        await invoke(channels.JOURNAL_ENTRIES_UPDATE_DRAFT, { id: initial.id, expectedVersion: initial.version, entry });
       } else {
         await invoke(channels.JOURNAL_ENTRIES_CREATE_DRAFT, { entry });
       }
@@ -511,20 +538,20 @@ function JournalForm({
     <div className="overflow-x-auto"><table className="w-full text-sm">
       <thead><tr><th>{copy.code}</th><th>{copy.description}</th><th>{copy.debit}</th><th>{copy.credit}</th><th /></tr></thead>
       <tbody>{lines.map((line, index) => <tr key={index}>
-        <td><select className="field-input" value={line.accountId} onChange={(event) => setLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, accountId: event.currentTarget.value } : item))}>
-          <option value="">—</option>{accounts.filter((account) => account.isPosting && account.isActive).map((account) =>
+        <td><select className="field-input" value={line.accountId} onChange={(event) => updateLine(index, { accountId: event.currentTarget.value })}>
+          <option value="">—</option>{accounts.filter((account) => account.isPosting && account.isActive && !account.isControlAccount).map((account) =>
             <option key={account.id} value={account.id}>{account.code} {account.nameEn}</option>)}
         </select></td>
-        <td><input className="field-input" value={line.description} onChange={(event) => setLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, description: event.currentTarget.value } : item))} /></td>
-        <td><input className="field-input" inputMode="decimal" value={line.debit} onChange={(event) => setLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, debit: event.currentTarget.value } : item))} /></td>
-        <td><input className="field-input" inputMode="decimal" value={line.credit} onChange={(event) => setLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, credit: event.currentTarget.value } : item))} /></td>
+        <td><input className="field-input" value={line.description} onChange={(event) => updateLine(index, { description: event.currentTarget.value })} /></td>
+        <td><input className="field-input" inputMode="decimal" value={line.debit} onChange={(event) => updateLine(index, { debit: event.currentTarget.value })} /></td>
+        <td><input className="field-input" inputMode="decimal" value={line.credit} onChange={(event) => updateLine(index, { credit: event.currentTarget.value })} /></td>
         <td><button type="button" onClick={() => setLines((current) => current.filter((_, itemIndex) => itemIndex !== index))}>{copy.remove}</button></td>
       </tr>)}</tbody>
     </table></div>
     <div className="flex flex-wrap gap-4 text-sm">
-      <span>{copy.totalDebit}: {totals ? (totals.debit / 100n).toString() : '—'}</span>
-      <span>{copy.totalCredit}: {totals ? (totals.credit / 100n).toString() : '—'}</span>
-      <span>{copy.difference}: {totals ? (totals.debit - totals.credit).toString() : '—'}</span>
+      <span>{copy.totalDebit}: {totals ? formatJournalAmount(totals.debit) : '—'}</span>
+      <span>{copy.totalCredit}: {totals ? formatJournalAmount(totals.credit) : '—'}</span>
+      <span>{copy.difference}: {totals ? formatJournalAmount(totals.debit - totals.credit) : '—'}</span>
       {totals && <StatusBadge status={totals.debit === totals.credit && totals.debit > 0n ? copy.balance : copy.unbalanced} />}
     </div>
     <div className="flex gap-2">
@@ -539,6 +566,7 @@ export function JournalsPage({ locale }: PageProps) {
   const copy = labels[locale];
   const permissions = useSelector((state: RootState) => state.app.permissions);
   const [entries, setEntries] = useState<JournalEntry[]>([]);
+  const [reversing, setReversing] = useState<JournalEntry | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [periods, setPeriods] = useState<FiscalPeriod[]>([]);
   const [selected, setSelected] = useState<JournalEntry | null>(null);
@@ -587,13 +615,17 @@ export function JournalsPage({ locale }: PageProps) {
     }
   }
 
-  async function reverse(entry: JournalEntry) {
-    const reason = window.prompt('Reversal reason');
-    const effectiveDate = window.prompt('Reversal effective date (YYYY-MM-DD)', entry.accountingEffectiveDate);
-    if (!reason?.trim() || !effectiveDate) return;
+  async function reverse(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reversing) return;
+    const form = new FormData(event.currentTarget);
+    const reason = String(form.get('reason') ?? '').trim();
+    const effectiveDate = String(form.get('effectiveDate') ?? '');
+    if (!reason || !effectiveDate) return;
     setBusy(true);
     try {
-      await invoke(channels.JOURNAL_ENTRIES_REVERSE, { id: entry.id, reason, effectiveDate });
+      await invoke(channels.JOURNAL_ENTRIES_REVERSE, { id: reversing.id, reason, effectiveDate });
+      setReversing(null);
       await load();
     } catch (actionError) {
       setError(errorMessage(actionError));
@@ -629,6 +661,15 @@ export function JournalsPage({ locale }: PageProps) {
       {permissions.includes('journal_entries.create') && <button className="rounded bg-sky-700 px-3 py-2 text-white" onClick={() => { setEditing(null); setShowForm((value) => !value); }}>{copy.newJournal}</button>}
     </div>
     {error && <p role="alert" className="my-3 rounded bg-red-100 p-3 text-red-900">{error}</p>}
+    {reversing && <form onSubmit={reverse} className="my-4 grid gap-3 rounded border p-4" key={reversing.id}>
+      <p>{reversing.entryNumber}</p>
+      <label>{copy.effectiveDate}<input type="date" name="effectiveDate" required min={reversing.accountingEffectiveDate} defaultValue={reversing.accountingEffectiveDate} className="field-input" /></label>
+      <label>{copy.reason}<input name="reason" required maxLength={500} className="field-input" /></label>
+      <div className="flex gap-3">
+        <button disabled={busy} className="rounded bg-sky-700 px-3 py-2 text-white">{copy.reverse}</button>
+        <button type="button" onClick={() => setReversing(null)}>{copy.cancel}</button>
+      </div>
+    </form>}
     {showForm && <div className="my-4"><JournalForm copy={copy} accounts={accounts} periods={periods} initial={editing ?? undefined} onSaved={() => { setShowForm(false); setEditing(null); void load(); }} /></div>}
     <div className="my-4"><select className="rounded border p-2 dark:bg-slate-900" value={status} onChange={(event) => setStatus(event.currentTarget.value)}>
       <option value="">All statuses</option>{['draft', 'approved', 'posted', 'reversed'].map((value) => <option key={value} value={value}>{value}</option>)}
@@ -638,16 +679,16 @@ export function JournalsPage({ locale }: PageProps) {
       <thead><tr className="border-b"><th className="p-2">{copy.reference}</th><th>{copy.entryDate}</th><th>{copy.period}</th><th>{copy.totalDebit}</th><th>{copy.totalCredit}</th><th>{copy.status}</th><th /></tr></thead>
       <tbody>{entries.map((entry) => <tr key={entry.id} className="border-b">
         <td className="p-2 font-mono">{entry.entryNumber}</td><td>{entry.entryDate}</td><td>{periods.find((period) => period.id === entry.fiscalPeriodId)?.name ?? entry.fiscalPeriodId}</td>
-        <td>{(entry.totalDebit / 100).toFixed(2)}</td><td>{(entry.totalCredit / 100).toFixed(2)}</td><td><StatusBadge status={entry.status} /></td>
+        <td>{formatJournalAmount(entry.totalDebit)}</td><td>{formatJournalAmount(entry.totalCredit)}</td><td><StatusBadge status={entry.status} /></td>
         <td className="flex gap-2 p-2">
           <button onClick={() => void showDetails(entry)}>{copy.details}</button>
-          {['draft', 'approved'].includes(entry.status) && permissions.includes('journal_entries.update') && <button onClick={() => void edit(entry)}>{copy.edit}</button>}
+          {entry.source === 'manual' && ['draft', 'approved'].includes(entry.status) && permissions.includes('journal_entries.update') && <button onClick={() => void edit(entry)}>{copy.edit}</button>}
           {entry.status === 'draft' && permissions.includes('journal_entries.approve') && <button onClick={() => void action(channels.JOURNAL_ENTRIES_APPROVE, entry)}>{copy.approve}</button>}
           {entry.status === 'draft' && permissions.includes('journal_entries.delete') && <button onClick={() => void action(channels.JOURNAL_ENTRIES_DELETE_DRAFT, entry)}>{copy.delete}</button>}
           {entry.status === 'approved' && permissions.includes('journal_entries.return_for_editing') && <button onClick={() => void action(channels.JOURNAL_ENTRIES_RETURN_FOR_EDITING, entry)}>{copy.returnForEditing}</button>}
           {['draft', 'approved'].includes(entry.status) && permissions.includes('journal_entries.post') && <button onClick={() => void action(channels.JOURNAL_ENTRIES_POST, entry)}>{copy.post}</button>}
-          {entry.status === 'posted' && permissions.includes('journal_entries.reverse') && <button onClick={() => void reverse(entry)}>{copy.reverse}</button>}
-          {permissions.includes('journal_entries.create') && <button onClick={() => void action(channels.JOURNAL_ENTRIES_DUPLICATE, entry)}>{copy.duplicate}</button>}
+          {entry.status === 'posted' && permissions.includes('journal_entries.reverse') && <button onClick={() => setReversing(entry)}>{copy.reverse}</button>}
+          {entry.source === 'manual' && ['general', 'adjustment'].includes(entry.entryType) && permissions.includes('journal_entries.create') && <button onClick={() => void action(channels.JOURNAL_ENTRIES_DUPLICATE, entry)}>{copy.duplicate}</button>}
         </td>
       </tr>)}</tbody>
     </table></div>}
@@ -655,6 +696,7 @@ export function JournalsPage({ locale }: PageProps) {
     {selected && <div className="mt-4 rounded border p-4">
       <h2 className="font-semibold">{copy.details}: {selected.entryNumber}</h2>
       <p>{selected.description ?? ''}</p>
+      {selected.postedAt && <p>{copy.post}: {selected.postedAt} ? {selected.postedById}</p>}
       <p>{copy.effectiveDate}: {selected.accountingEffectiveDate} · {copy.status}: {selected.status}</p>
       {selected.lines?.map((line) => <p key={line.id}>{line.accountCode} — debit {line.debitAmount} / credit {line.creditAmount}</p>)}
     </div>}

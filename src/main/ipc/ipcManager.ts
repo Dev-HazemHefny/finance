@@ -238,7 +238,7 @@ export function registerIpcHandlers(): void {
   register(channels.JOURNAL_ENTRIES_LIST, JournalEntryListSchema, 'permission:journal_entries.view', (req) => accounting().listJournalEntries(req));
   register(channels.JOURNAL_ENTRIES_GET, JournalEntryIdSchema, 'permission:journal_entries.view', ({ id }) => accounting().getJournalEntry(id));
   register(channels.JOURNAL_ENTRIES_CREATE_DRAFT, JournalEntryCreateRequestSchema, 'permission:journal_entries.create', ({ entry }) => ({ entry: accounting().createJournalDraft(entry) }));
-  register(channels.JOURNAL_ENTRIES_UPDATE_DRAFT, z.object({ id: z.string(), entry: JournalEntryDraftInputSchema }), 'permission:journal_entries.update', ({ id, entry }) => ({ entry: accounting().updateJournalDraft(id, entry) }));
+  register(channels.JOURNAL_ENTRIES_UPDATE_DRAFT, JournalEntryIdSchema.extend({ expectedVersion: z.number().int().positive(), entry: JournalEntryDraftInputSchema }).strict(), 'permission:journal_entries.update', ({ id, entry, expectedVersion }) => ({ entry: accounting().updateJournalDraft(id, entry, expectedVersion) }));
   register(channels.JOURNAL_ENTRIES_DELETE_DRAFT, JournalEntryIdSchema, 'permission:journal_entries.delete', ({ id }) => {
     accounting().deleteJournalDraft(id);
     return { ok: true };
