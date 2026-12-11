@@ -20,3 +20,7 @@ erDiagram
   USERS ||--o{ AUDIT_LOGS : acts
   FISCAL_YEARS ||--o{ JOURNAL_ENTRY_SEQUENCES : numbers
 ```
+
+## Phase 2 audit relationships
+
+A posted reversal points to its original journal via the unique reversal relationship. The posting guard compares both sets of lines by line number, account, swapped minor-unit amounts and historical subsidiary references. Each dated journal also constrains future edits to its assigned fiscal period. The nullable request metadata on `accounting_idempotency` records parameters for new replay checks.

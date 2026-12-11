@@ -27,3 +27,7 @@ Completed: database hardening, exact Money, chart of accounts, fiscal years and 
 4. Fiscal year-end closing, backup/restore and exports.
 
 Phase 2 does not implement report screens, opening balances, customer/supplier management, cash/bank workflows, year-end closing, tax, inventory, invoicing, or backup UI.
+
+## Phase 2 acceptance gate on 11 December 2026
+
+The independent audit classified Phase 2 as **REJECTED**. Entry into Phase 3 remains gated on the mandatory requirements and evidence listed in the [acceptance report](audits/PHASE_2_ACCEPTANCE_REPORT.md).

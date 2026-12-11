@@ -1,12 +1,13 @@
 /** @jest-environment node */
 import fs from 'node:fs';
+import Database from 'better-sqlite3';
 import os from 'node:os';
 import path from 'node:path';
 import { AccountingService } from '../../src/main/core/accounting/accountingService';
 import { closeDatabase, openDatabase } from '../../src/main/core/database/connection';
 import { runMigrations } from '../../src/main/core/database/migrationRunner';
 import { seedFoundation } from '../../src/main/bootstrap/seed';
-import { clearSession, setSession } from '../../src/main/ipc/session';
+import { clearSession, requireSession, setSession } from '../../src/main/ipc/session';
 
 jest.mock('electron', () => ({ app: { getPath: jest.fn() } }));
 
@@ -253,10 +254,10 @@ function auditYear() {
   return { year, january, february, periods };
 }
 
-it('independently reconciles scenarios A?G from persisted ledger rows', () => {
+it('independently reconciles scenarios A through G from persisted ledger rows', () => {
   const { year, january, february, periods } = auditYear();
   expect(periods[0]?.startDate).toBe('2023-04-15');
-  expect(periods.at(-1)?.endDate).toBe('2024-03-12');
+  expect(periods[periods.length - 1]?.endDate).toBe('2024-03-12');
   expect(february.endDate).toBe('2024-02-29');
   const create = (lines: [string, number, number][], post = true) => {
     const draft = journal('2023-12-31', '2024-01-31', year.id, january.id,
@@ -422,4 +423,197 @@ it('keeps exact aggregate movements beyond the JavaScript safe integer range (I)
     .safeIntegers().get();
   expect(aggregate).toEqual({ debit: 119_999_999_999_999_880n, credit: 119_999_999_999_999_880n });
   expect(accounting.integrityCheck()).toEqual([]);
+});
+
+const benchmark = process.env.ACCOUNTING_AUDIT_BENCHMARK === '1' ? it : it.skip;
+
+benchmark('measures a representative 1,000-account, 10,000-entry and 100,000-line workload', () => {
+  const { year, january, february } = auditYear();
+  const accountCount = db.prepare('SELECT COUNT(*) FROM accounts').pluck().get() as number;
+  const start = performance.now();
+  const insertAccount = db.prepare(`
+    INSERT INTO accounts (id, code, name_ar, name_en, account_type, subtype, normal_balance,
+      is_posting, is_active, created_at, updated_at)
+    VALUES (?, ?, ?, ?, 'assets', 'cash', 'debit', 1, 1, '2024-01-01', '2024-01-01')
+  `);
+  db.transaction(() => {
+    for (let index = accountCount; index < 1000; index += 1) {
+      const code = `TEST-${index}`;
+      insertAccount.run(code, code, code, code);
+    }
+  }).immediate();
+  const cash = accountId('1110');
+  const capital = accountId('3100');
+  const lines = Array.from({ length: 10 }, (_, index) => ({
+    lineNumber: index + 1, accountId: index < 5 ? cash : capital,
+    debitAmount: index < 5 ? 10050 : 0, creditAmount: index >= 5 ? 10050 : 0,
+  }));
+  const input = {
+    entryDate: '2024-01-31', accountingEffectiveDate: '2024-01-31',
+    fiscalYearId: year.id, fiscalPeriodId: january.id, entryType: 'general' as const, lines,
+  };
+  const posting: number[] = [];
+  let original = '';
+  for (let index = 0; index < 10_000; index += 1) {
+    const draft = accounting.createJournalDraft({ ...input, description: `benchmark fixture ${index}` });
+    const begin = performance.now();
+    original = accounting.postJournalEntry({ id: draft.id }).id;
+    posting.push(performance.now() - begin);
+  }
+  const generateMs = performance.now() - start;
+  expect(db.prepare('SELECT COUNT(*) FROM accounts').pluck().get()).toBe(1000);
+  expect(db.prepare('SELECT COUNT(*) FROM journal_entries').pluck().get()).toBe(10000);
+  expect(db.prepare('SELECT COUNT(*) FROM journal_entry_lines').pluck().get()).toBe(100000);
+  expect(db.prepare('SELECT SUM(debit_amount) AS debit, SUM(credit_amount) AS credit FROM journal_entry_lines').safeIntegers().get())
+    .toEqual({ debit: 502_500_000n, credit: 502_500_000n });
+
+  function median(samples: number[]): number {
+    const ordered = samples.sort((a, b) => a - b);
+    return Number(ordered[Math.floor(ordered.length / 2)]?.toFixed(2));
+  }
+  function measure(operation: () => unknown) {
+    return median(Array.from({ length: 5 }, () => {
+      const begin = performance.now();
+      operation();
+      return performance.now() - begin;
+    }));
+  }
+  const result = {
+    os: os.release(), cpu: os.cpus()[0]?.model, arch: os.arch(), cpus: os.cpus().length, node: process.version,
+    sqlite: db.prepare('SELECT sqlite_version()').pluck().get(), generateMs: Math.round(generateMs),
+    accountTreeMs: measure(() => accounting.accountTree()),
+    listMs: measure(() => accounting.listJournalEntries({ page: 1, pageSize: 20 })),
+    searchMs: measure(() => accounting.listJournalEntries({ search: 'fixture 9999', pageSize: 20 })),
+    filterMs: measure(() => accounting.listJournalEntries({ status: 'posted', fromDate: '2024-01-01', toDate: '2024-01-31', pageSize: 20 })),
+    page200Ms: measure(() => accounting.listJournalEntries({ page: 200, pageSize: 20 })),
+    postMs: median(posting),
+    integrityMs: measure(() => expect(accounting.integrityCheck()).toEqual([])),
+    workingSetMiB: Math.round(process.memoryUsage.rss() / 1024 / 1024),
+    listPlan: db.prepare('EXPLAIN QUERY PLAN SELECT id FROM journal_entries WHERE status = ? ORDER BY entry_date DESC, created_at DESC LIMIT 20 OFFSET 3980').all('posted'),
+    searchPlan: db.prepare("EXPLAIN QUERY PLAN SELECT COUNT(*) FROM journal_entries WHERE description LIKE '%fixture 9999%'").all(),
+  };
+  const reverseStart = performance.now();
+  accounting.reverseJournalEntry({ id: original, effectiveDate: february.endDate, reason: 'Benchmark correction' });
+  console.info('PHASE_2_BENCHMARK', JSON.stringify({ ...result, reversalMs: Number((performance.now() - reverseStart).toFixed(2)) }));
+}, 900_000);
+
+it('preserves saved versions, numbers and live role customization', () => {
+  const { year, january } = auditYear();
+  const draft = journal('2024-01-31', '2024-01-31', year.id, january.id, [
+    { accountCode: '1110', debit: 100, credit: 0 }, { accountCode: '4200', debit: 0, credit: 100 },
+  ]);
+  const payload = {
+    entryDate: draft.entryDate, accountingEffectiveDate: draft.accountingEffectiveDate,
+    fiscalYearId: year.id, fiscalPeriodId: january.id, entryType: 'general' as const, lines: [],
+  };
+  accounting.updateJournalDraft(draft.id, payload, draft.version);
+  expect(() => accounting.updateJournalDraft(draft.id, payload, draft.version)).toThrow(/changed/i);
+
+  expect(() => accounting.updateAccountingSetting('journal.number_format', 'JV-{sequence:6')).toThrow(/format/i);
+  accounting.updateAccountingSetting('journal.number_format', 'Number-{sequence}');
+  const post = () => accounting.postJournalEntry({ id: journal('2024-01-31', '2024-01-31', year.id, january.id, [
+    { accountCode: '1110', debit: 100, credit: 0 }, { accountCode: '4200', debit: 0, credit: 100 },
+  ]).id });
+  expect(post().entryNumber).toBe('Number-1');
+  accounting.updateAccountingSetting('journal.number_format', 'Number-{sequence:6}');
+  expect(post().entryNumber).toBe('Number-000002');
+  accounting.updateAccountingSetting('journal.number_format', '{sequence}');
+  expect(post().entryNumber).toBe('1');
+  const secondYear = accounting.createFiscalYear({ name: 'Second year', startDate: '2024-03-13', endDate: '2024-12-31' });
+  const secondPeriod = accounting.generateFiscalPeriods(secondYear.id)[0];
+  if (!secondPeriod) throw new Error('Expected a period in the second year');
+  const nextYearDraft = journal('2024-03-13', '2024-03-13', secondYear.id, secondPeriod.id, [
+    { accountCode: '1110', debit: 500, credit: 0 }, { accountCode: '4200', debit: 0, credit: 500 },
+  ]);
+  expect(accounting.postJournalEntry({ id: nextYearDraft.id }).entryNumber).toBe('2');
+  expect(accounting.listJournalEntries({ status: 'posted' }).total).toBe(4);
+  const sourcePayload = {
+    ...payload, referenceNumber: 'Document 400',
+    lines: [
+      { lineNumber: 1, accountId: accountId('1110'), debitAmount: 100, creditAmount: 0 },
+      { lineNumber: 2, accountId: accountId('4200'), debitAmount: 0, creditAmount: 100 },
+    ],
+  };
+  const sourcePosted = accounting.createJournalDraft(sourcePayload);
+  const duplicate = accounting.createJournalDraft(sourcePayload);
+  accounting.postJournalEntry({ id: sourcePosted.id });
+  expect(() => accounting.postJournalEntry({ id: duplicate.id })).toThrow(/already been posted/i);
+  expect(accounting.getJournalEntry(duplicate.id).status).toBe('draft');
+  db.prepare("UPDATE fiscal_years SET status = 'closed' WHERE id = ?").run(year.id);
+  expect(() => accounting.postJournalEntry({ id: accounting.createJournalDraft({
+    ...sourcePayload, referenceNumber: 'Document 401',
+  }).id })).toThrow(/locked|closed/i);
+  expect(accounting.listJournalEntries({ status: 'posted' }).total).toBe(5);
+  expect(() => accounting.createJournalDraft({ ...payload, entryType: 'closing' })).toThrow(/dedicated/i);
+  expect(() => journal('2024-01-31', '2024-01-31', year.id, january.id, [
+    { accountCode: '1130', debit: 500, credit: 0 }, { accountCode: '4200', debit: 0, credit: 500 },
+  ])).toThrow(/subsidiary ledger workflow/i);
+
+  const permission = db.prepare("SELECT id FROM permissions WHERE code = 'journal_entries.post'").pluck().get();
+  const role = db.prepare("SELECT id FROM roles WHERE name = 'Administrator'").pluck().get();
+  db.prepare('DELETE FROM role_permissions WHERE role_id = ? AND permission_id = ?').run(role, permission);
+  seedFoundation(db);
+  expect(() => accounting.postJournalEntry({ id: draft.id })).toThrow(/permission/i);
+});
+
+it('recovers cleanly from an independent SQLite writer holding the posting lock', () => {
+  const { year, january } = auditYear();
+  const draft = journal('2024-01-31', '2024-01-31', year.id, january.id, [
+    { accountCode: '1110', debit: 100, credit: 0 }, { accountCode: '4200', debit: 0, credit: 100 },
+  ]);
+  db.pragma('busy_timeout = 20');
+  const other = new Database(db.name);
+  try {
+    other.exec('BEGIN IMMEDIATE');
+    expect(() => accounting.postJournalEntry({ id: draft.id, idempotencyKey: 'contended' })).toThrow(/locked/i);
+    expect(accounting.getJournalEntry(draft.id).status).toBe('draft');
+    other.exec('ROLLBACK');
+    expect(accounting.postJournalEntry({ id: draft.id, idempotencyKey: 'contended' }).status).toBe('posted');
+    expect(db.prepare("SELECT COUNT(*) FROM audit_logs WHERE action = 'journal_post'").pluck().get()).toBe(1);
+  } finally {
+    other.close();
+  }
+});
+
+it('checks the effective Phase 2 permission matrix for all five default roles', () => {
+  const capabilities = [
+    'accounts.view', 'accounts.create', 'accounts.update', 'accounts.delete', 'accounts.deactivate', 'accounts.reactivate',
+    'fiscal_years.view', 'fiscal_years.create', 'fiscal_years.update',
+    'periods.view', 'periods.create', 'periods.update', 'periods.lock', 'periods.unlock', 'periods.close', 'periods.reopen',
+    'journal_entries.view', 'journal_entries.create', 'journal_entries.update', 'journal_entries.delete',
+    'journal_entries.approve', 'journal_entries.return_for_editing', 'journal_entries.post', 'journal_entries.reverse',
+    'accounting.integrity.view', 'accounting.settings.manage', 'audit_logs.view',
+  ];
+  const view = ['accounts.view', 'fiscal_years.view', 'periods.view', 'journal_entries.view'];
+  const expected: Record<string, string[]> = {
+    Administrator: capabilities,
+    Accountant: [...view, 'accounts.create', 'accounts.update', 'accounts.deactivate',
+      'journal_entries.create', 'journal_entries.update', 'journal_entries.delete'],
+    'Financial Manager': capabilities,
+    Auditor: [...view, 'accounting.integrity.view', 'audit_logs.view'],
+    'Read-Only User': view,
+  };
+  const users = db.prepare(`
+    INSERT INTO users (id, username, password_hash, salt, created_at, updated_at)
+    VALUES (?, ?, 'fixture', 'fixture', '2024-01-01', '2024-01-01')
+  `);
+  const assign = db.prepare("INSERT INTO user_roles (user_id, role_id, created_at) SELECT ?, id, '2024-01-01' FROM roles WHERE name = ?");
+  for (const [name, permissions] of Object.entries(expected)) {
+    users.run(name, name);
+    assign.run(name, name);
+    setSession(name);
+    const live = requireSession().permissions;
+    expect(live.filter((permission) => capabilities.includes(permission)).sort()).toEqual([...permissions].sort());
+  }
+});
+
+it('reports invalid legacy hierarchy metadata without repairing it', () => {
+  accounting.initializeAccountTemplate();
+  const id = accountId('1110');
+  db.prepare('UPDATE accounts SET level = 12 WHERE id = ?').run(id);
+  const before = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id);
+  expect(accounting.integrityCheck()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ check: 'account_level', severity: 'error', affectedEntity: id }),
+  ]));
+  expect(db.prepare('SELECT * FROM accounts WHERE id = ?').get(id)).toEqual(before);
 });

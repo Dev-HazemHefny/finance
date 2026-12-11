@@ -26,3 +26,13 @@
 | Hash routing and stored preferences | Hash URLs work on Vite and local files. Theme and locale survive restart in the SQLite profile. |
 | Surface only implemented IPC and defer unused export packages | Future accounting contracts stay available to developers. Runtime channels and packaged functionality cover the Phase 1 foundation. |
 | Windows x64 NSIS target with ASAR integrity and unpacked native addons | The normal install needs no local C++ toolchain. The executable loads the packaged ASAR and migrations ship as application resources. |
+
+## Phase 2 audit decisions
+
+| Decision | Reason |
+|---|---|
+| Use migration 0004 for forward protections | Preserve recorded migrations and historical financial rows. |
+| Use one financial posting transition | Synchronize validity, numbering, idempotency and audit behavior across ordinary entries and reversals. |
+| Route a reversal requiring approval through a draft | Preserve independent approval and retain exact historical line/account references. |
+| Treat General and Adjustment as the manual Phase 2 types | These are the existing manual editor types. Specialized workflow types are reserved. |
+| Keep default grants stable after first seeding | Retain custom grants and revocations across restarts. |

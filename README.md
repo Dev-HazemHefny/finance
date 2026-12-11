@@ -69,3 +69,7 @@ See [database schema](docs/DATABASE_SCHEMA.md), [security](docs/SECURITY.md), an
 ## Phase 2 limitations
 
 General Ledger, Trial Balance, subsidiary ledgers, customer/supplier management, cash/bank, opening balances, financial statements, fiscal year-end closing, advanced tax, inventory, invoicing, backup UI, and report exports remain deferred. SQLite audit history is application append-only and not tamper-proof against privileged OS users. Installer UI, installation, upgrade, uninstall and Authenticode signing remain release checks.
+
+## Phase 2 audit
+
+The 11 December 2026 audit found the core posting and reversal regressions passed and identified remaining acceptance gaps. Phase 2 is **REJECTED** at the current gate. See the [audit report](docs/audits/PHASE_2_AUDIT_REPORT.md), [test results](docs/audits/PHASE_2_TEST_RESULTS.md), and [acceptance report](docs/audits/PHASE_2_ACCEPTANCE_REPORT.md).

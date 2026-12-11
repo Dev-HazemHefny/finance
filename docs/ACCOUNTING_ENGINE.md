@@ -4,7 +4,7 @@ Phase 2 implements the core accounting domain in a reusable Main-process service
 
 ## Architecture
 
-- `Money` parses exact decimal strings, normalizes Arabic digits and separators, rejects excess precision, and serializes minor units as strings across IPC.
+- `Money` parses exact decimal strings, normalizes Arabic digits and separators, rejects excess precision, and can serialize a Money value as a string; current journal IPC fields are safe integer minor-unit numbers.
 - `AccountingService` owns account, fiscal-period, journal, posting, reversal, audit, and integrity workflows.
 - SQLite transactions protect all financial mutations. Posted rows and their lines are immutable through database triggers.
 - Zod validates transport payloads; Main session and live role permissions remain the authorization boundary.
@@ -67,9 +67,13 @@ sequenceDiagram
   Service->>DB: verify posted original and no existing reversal
   Service->>DB: resolve open period
   Service->>DB: create independent entry with swapped lines
-  Service->>DB: post or approve reversal
+  Service->>DB: post reversal or save draft for independent approval
   Service->>DB: append audit event
   DB-->>Service: commit
 ```
 
 The account template is stored as editable seed metadata and initialized explicitly; it never creates financial transactions. Fiscal periods are generated monthly with leap-year and custom-boundary handling. The integrity service is read-only and reports structured remediation without repairing records.
+
+## Phase 2 audit corrections
+
+Manual posting and direct reversal posting use the same posting transition. With mandatory approval enabled, the reversal command saves an independently reviewable draft and allocates the final number when it posts. Reversal lines come from the original and preserve accounts and subsidiary references, including valid historical inactive accounts. A post or reversal retry resolves idempotency inside its immediate transaction. The integrity service accumulates exact per-entry totals and reports structural problems without repair. See the [accounting verification](audits/PHASE_2_ACCOUNTING_VERIFICATION.md).

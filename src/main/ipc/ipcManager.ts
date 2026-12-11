@@ -252,8 +252,9 @@ export function registerIpcHandlers(): void {
     return { entry, postedAt: entry.postedAt ?? now() };
   });
   register(channels.JOURNAL_ENTRIES_REVERSE, JournalEntryReverseSchema, 'permission:journal_entries.reverse', (req) => {
-    const reversalEntry = accounting().reverseJournalEntry(req);
-    return { reversalEntry, originalEntry: accounting().getJournalEntry(req.id) };
+    const service = accounting();
+    const originalEntry = service.getJournalEntry(req.id);
+    return { reversalEntry: service.reverseJournalEntry(req), originalEntry };
   });
   register(channels.ACCOUNTING_INTEGRITY_CHECK, noPayload, 'permission:accounting.integrity.view', () => accounting().integrityCheck());
   register(channels.ACCOUNTING_SETTINGS_LIST, noPayload, 'permission:accounting.settings.manage', () => accounting().listAccountingSettings());

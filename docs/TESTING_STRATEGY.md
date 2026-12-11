@@ -22,3 +22,7 @@ Phase 2 tests cover exact Money parsing/serialization, migration upgrade and SQL
 - Desktop smoke passed for Vite development, source production, the unpacked application and the executable extracted from the NSIS payload. Each smoke runs the application twice against the same temporary database, checks the real Context Bridge, and verifies denial of an IPC call from a second window.
 - The x64 NSIS build completed. Its application matched the unpacked executable by SHA-256, and the packaged migrations matched the source files. Installer UI, installation, uninstall and upgrade flows were not exercised.
 - The production dependency audit reported zero advisories. The full audit reported 36 moderate findings and one high finding in the development tooling tree. The high finding is in the transitive `tar` package used by build tools.
+
+## Audit verification on 11 December 2026
+
+The independent suite queries persisted ledger rows for scenarios A?J, injects test-only posting and reversal failures, checks permissions and seeding, and tests independent SQLite writer contention. The opt-in 1,000-account / 10,000-entry / 100,000-line benchmark uses `ACCOUNTING_AUDIT_BENCHMARK=1`. Desktop smoke runs the accounting path through UI and IPC using a fresh temporary profile and repeats authentication after restart. Actual results are in the [audit test record](audits/PHASE_2_TEST_RESULTS.md).

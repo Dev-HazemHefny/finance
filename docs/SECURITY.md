@@ -11,3 +11,7 @@
 - Phase 2 authorizes accounting operations from live role grants. The default matrix gives Administrator all Phase 2 permissions, Accountant draft-only operations, Financial Manager configuration/approval/posting/reversal, Auditor read-only integrity/audit access, and Read-Only User basic views.
 - Posting and reversal services derive actor identity from Main. The renderer cannot bypass period, account, approval, control-account, or posted-record protections.
 - Database triggers protect posted entries and audit rows even from direct SQL. SQLite audit history is append-only but remains dependent on filesystem and operating-system privilege boundaries.
+
+## Phase 2 audit results
+
+Role default grants are seeded when a role or permission is first created. Existing permission revocations and custom grants survive a restart. Account activation and deactivation require their dedicated permission. Live production and development dependency results, the effective role matrix and local audit limitations are in the [security review](audits/PHASE_2_SECURITY_REVIEW.md).

@@ -706,13 +706,15 @@ export function JournalsPage({ locale }: PageProps) {
 export function IntegrityPage({ locale }: PageProps) {
   const copy = labels[locale];
   const permissions = useSelector((state: RootState) => state.app.permissions);
-  const [results, setResults] = useState<Awaited<ReturnType<typeof invoke<typeof channels.ACCOUNTING_INTEGRITY_CHECK>>>>([]);
+  const [results, setResults] = useState<Awaited<ReturnType<typeof invoke<typeof channels.ACCOUNTING_INTEGRITY_CHECK>>> | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [settings, setSettings] = useState<SettingItem[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   async function run() {
+    setResults(null);
+    setError('');
     setBusy(true);
     try {
       setResults(await invoke(channels.ACCOUNTING_INTEGRITY_CHECK));
@@ -750,10 +752,10 @@ export function IntegrityPage({ locale }: PageProps) {
     <button className="my-4 rounded bg-sky-700 px-3 py-2 text-white" onClick={() => void run()}>{copy.runCheck}</button>
     {busy && <p role="status">{copy.loading}</p>}
     {error && <p role="alert" className="rounded bg-red-100 p-3 text-red-900">{error}</p>}
-    {results.length === 0 ? <p>{copy.noIssues}</p> : <table className="w-full text-sm">
+    {results && (results.length === 0 ? <p>{copy.noIssues}</p> : <table className="w-full text-sm">
       <thead><tr><th>{copy.severity}</th><th>{copy.entity}</th><th>{copy.description}</th><th>{copy.remediation}</th></tr></thead>
       <tbody>{results.map((result) => <tr key={`${result.check}-${result.affectedEntity}`}><td>{result.severity}</td><td>{result.affectedEntity}</td><td>{result.description}</td><td>{result.remediation}</td></tr>)}</tbody>
-    </table>}
+    </table>)}
     {auditLogs.length > 0 && <div className="mt-8">
       <h2 className="text-lg font-semibold">{copy.audit}</h2>
       <div className="mt-3 overflow-x-auto"><table className="w-full text-sm">
@@ -770,7 +772,10 @@ export function IntegrityPage({ locale }: PageProps) {
             ? <select className="field-input" value={setting.value} onChange={(event) => void updateSetting(setting.key, event.currentTarget.value)}>
               <option value="true">true</option><option value="false">false</option>
             </select>
-            : <input className="field-input" value={setting.value} onBlur={(event) => void updateSetting(setting.key, event.currentTarget.value)} />}
+            : <input className="field-input" key={setting.value} defaultValue={setting.value}
+                readOnly={setting.key === 'accounting.base_currency'} onBlur={(event) => {
+                  if (event.currentTarget.value !== setting.value) void updateSetting(setting.key, event.currentTarget.value);
+                }} />}
         </label>)}
       </div>
     </div>}

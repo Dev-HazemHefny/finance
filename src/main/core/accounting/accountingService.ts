@@ -203,6 +203,8 @@ const ACCOUNT_TYPE_NORMAL_BALANCE: Readonly<Record<AccountCreateInput['accountTy
   expenses: NormalBalance.DEBIT,
 };
 
+const JOURNAL_NUMBER_FORMAT = /^(?:[^{}]|\{year\})*\{sequence(?::6)?\}(?:[^{}]|\{year\})*$/;
+
 function now(): string {
   return new Date().toISOString();
 }
@@ -1263,7 +1265,7 @@ export class AccountingService {
       throw new ValidationError('The current accounting currency is fixed to EGP.');
     }
     if (key === 'journal.number_format'
-      && !/^(?:[^{}]|\{year\})*\{sequence(?::6)?\}(?:[^{}]|\{year\})*$/.test(value)) {
+      && !JOURNAL_NUMBER_FORMAT.test(value)) {
       throw new ValidationError('Journal number format must contain one {sequence} or {sequence:6} placeholder.');
     }
     const previous = this.setting(key);
@@ -1286,6 +1288,7 @@ export class AccountingService {
     ).get(fiscalYearId);
     if (!year) throw new NotFoundError('Fiscal year');
     const format = this.setting('journal.number_format');
+    if (!JOURNAL_NUMBER_FORMAT.test(format)) throw new AccountingError('Correct the journal number format before posting.');
     const prefix = format.split('{')[0] ?? 'JV-';
     const increment = this.db.prepare<[string, string, string, string, string], { last_number: bigint }>(`
       INSERT INTO journal_entry_sequences (id, prefix, fiscal_year_id, last_number, created_at, updated_at)
@@ -1302,7 +1305,7 @@ export class AccountingService {
       const sequence = increment.get(crypto.randomUUID(), prefix, fiscalYearId, timestamp, timestamp)?.last_number;
       if (sequence === undefined) throw new AccountingError('Journal sequence is exhausted.');
       const candidate = format
-        .replaceAll('{year}', yearValue)
+        .replace(/\{year\}/g, yearValue)
         .replace('{sequence:6}', sequence.toString().padStart(6, '0'))
         .replace('{sequence}', sequence.toString());
       if (!inUse.get(candidate)) return candidate;
@@ -1544,7 +1547,7 @@ export class AccountingService {
            'expenses', 'cost_of_goods_sold', 'operating_expenses', 'other_expenses', 'tax_expenses'
          ))
          OR normal_balance NOT IN ('debit', 'credit')
-         OR (is_control_account = 1 AND control_account_category NOT IN ('accounts_receivable', 'accounts_payable'))
+         OR (is_control_account = 1 AND (control_account_category IS NULL OR control_account_category NOT IN ('accounts_receivable', 'accounts_payable')))
     `).all();
     for (const row of invalidClassifications) add('account_classification', 'error', row.id, 'Account classification metadata is invalid.', 'Correct the account classification without changing historical postings.');
     const summaryPostings = this.db.prepare<[], { id: string }>(`

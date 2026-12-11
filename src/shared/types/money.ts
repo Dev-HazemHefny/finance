@@ -53,7 +53,7 @@ const CURRENCY_PRECISION: Readonly<Record<CurrencyCode, number>> = {
 };
 
 function assertCurrency(currency: CurrencyCode): void {
-  if (!(currency in CURRENCY_PRECISION)) {
+  if (!Object.prototype.hasOwnProperty.call(CURRENCY_PRECISION, currency)) {
     throw new Error(`Unsupported currency: ${currency}`);
   }
 }
@@ -164,10 +164,10 @@ export function createMoney(amount: number, currency: CurrencyCode): Money {
     },
     toString(): string {
       const sign = this.amount < 0 ? '-' : '';
-      const abs = Math.abs(this.amount);
+      const abs = minorUnits < 0n ? -minorUnits : minorUnits;
       const precision = CURRENCY_PRECISION[this.currency];
-      const divisor = 10 ** precision;
-      const major = Math.floor(abs / divisor);
+      const divisor = 10n ** BigInt(precision);
+      const major = abs / divisor;
       const minor = abs % divisor;
       return `${sign}${major}.${String(minor).padStart(precision, '0')} ${this.currency}`;
     },

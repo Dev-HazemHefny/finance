@@ -29,7 +29,7 @@ async function startVite() {
   const port = new URL(devOrigin).port;
   const child = spawn(process.execPath, [
     path.join(project, 'node_modules/vite/bin/vite.js'),
-    '--host', '127.0.0.1', '--port', port, '--strictPort',
+    '--host', '127.0.0.1', '--port', port, '--strictPort', '--bypass-lock',
   ], {
     cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
   });
@@ -229,6 +229,8 @@ async function verifyAccountingWorkflow(page) {
   await reverseForm.getByLabel('Reason').fill('Desktop reversal verification');
   await reverseForm.getByRole('button', { name: 'Reverse', exact: true }).click();
   await page.getByRole('row').filter({ hasText: '2024-02-29' }).getByText('posted', { exact: true }).waitFor();
+  const reversal = (await invoke(page, 'journal-entries:list', { status: 'posted' })).data.data.find((entry) => entry.reversalOfId === original.id);
+  assert.ok(reversal);
   assert.equal((await invoke(page, 'journal-entries:get', { id: original.id })).data.totalDebit, 10050);
 
   await navigate('/periods', 'Fiscal Years and Periods');
@@ -237,8 +239,8 @@ async function verifyAccountingWorkflow(page) {
   await lockForm.getByLabel('Reason').fill('Desktop period lock');
   await lockForm.getByRole('button', { name: 'Lock', exact: true }).click();
   await february.getByText('locked', { exact: true }).waitFor();
-  const rejected = await invoke(page, 'journal-entries:reverse', { id: original.id, effectiveDate: '2024-02-28', reason: 'Already reversed' });
-  assert.equal(rejected.ok, false);
+  const rejected = await invoke(page, 'journal-entries:reverse', { id: reversal.id, effectiveDate: '2024-02-29', reason: 'Posting into locked month' });
+  assert.equal(rejected.errorCode, 'PERIOD_LOCKED');
 
   await navigate('/integrity', 'Accounting Integrity');
   await page.getByRole('button', { name: 'Run integrity check' }).click();

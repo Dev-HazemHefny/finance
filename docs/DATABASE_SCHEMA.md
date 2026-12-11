@@ -12,9 +12,15 @@ Seeding inserts default roles, permissions, the first company and preference def
 - Account hierarchy triggers reject self-parenting, cycles, invalid parent types, posting parents, and unsafe reclassification with history.
 - Journal line numbers are unique per entry. Monetary columns require integer storage and exactly one positive side.
 - Posted journal headers and lines are immutable; direct posted inserts are rejected.
-- Posting requires balanced totals, at least two lines, matching line totals, an open period, and a date inside that period.
+- Posting requires balanced totals, at least two lines, matching line totals, an open period within an open fiscal year, and a valid accounting date inside the period.
 - Source-document and reversal uniqueness are enforced by partial unique indexes.
 - Audit rows are append-only. Failed migrations roll back all schema changes.
 - `accounting_idempotency` persists posting/reversal results. `account_templates` stores the editable default account metadata. `accounting_settings` stores approval, segregation, numbering, and currency policy.
 
 The migration first detects invalid posted history and aborts without modifying financial values. Valid historical rows are copied into the rebuilt journal tables. Existing `posting_date` values become the accounting effective date for migration compatibility.
+
+## Phase 2 audit migration
+
+Migration 0004 adds nullable request metadata for new idempotency records, strengthens destination-line immutability, protects journal-effective dates from fiscal period boundary changes, and protects historical account classifications. It checks open fiscal years, ordinary posting eligibility and exact reversal relationships at posting. Two indexes support ordered journal lists. Existing journal, line and audit records are preserved. The application connection enables recursive triggers to apply registered trigger protections to implicit operations on supported connections.
+
+Audit scope, remaining integrity gaps and isolated verification are recorded in the [Phase 2 audit](audits/PHASE_2_AUDIT_REPORT.md).
