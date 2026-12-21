@@ -11,7 +11,7 @@
     "dev": "npm run build:electron && concurrently --kill-others --success first \"vite\" \"node scripts/launch-electron.cjs --dev\"",
     "build": "npm run typecheck && npm run build:electron && npm run build:renderer",
     "build:renderer": "vite build",
-    "build:main": "esbuild ./src/main/index.ts --bundle --platform=node --target=node24 --external:electron --external:better-sqlite3 --outfile=dist/electron/main/index.js",
+    "build:main": "esbuild ./src/main/index.ts ./src/main/core/accounting/infrastructure/integrityScanWorker.ts --bundle --platform=node --target=node24 --external:electron --external:better-sqlite3 --entry-names=[name] --outdir=dist/electron/main",
     "start": "node scripts/launch-electron.cjs",
     "electron": "npm start",
     "package": "npm run build && electron-builder --win nsis --x64",
@@ -86,5 +86,9 @@
     "esbuild": true,
     "core-js": true,
     "electron-winstaller": true
+  },
+  "overrides": {
+    "tar": "8.1.8",
+    "minimatch@>=7 <11.0.8": "11.0.13"
   }
 }

@@ -38,6 +38,7 @@ export interface Account {
   level: number;
   isPosting: boolean;
   isControlAccount: boolean;
+  controlAccountCategory?: 'accounts_receivable' | 'accounts_payable';
   isActive: boolean;
   reportGroupId?: Id;
   createdAt: Timestamp;
@@ -72,7 +73,7 @@ export interface JournalEntry {
   id: Id;
   entryNumber: JournalEntryNumber;
   entryDate: string; // local date YYYY-MM-DD
-  postingDate: string;
+  accountingEffectiveDate: string;
   fiscalYearId: Id;
   fiscalPeriodId: Id;
   entryType: JournalEntryType;
@@ -87,31 +88,44 @@ export interface JournalEntry {
   approvedAt?: Timestamp;
   postedById?: Id;
   postedAt?: Timestamp;
-  reversalReference?: Id;
+  reversalOfId?: Id;
   totalDebit: number; // minor units
   totalCredit: number; // minor units
+  version: number;
+  currency: CurrencyCode;
+  updatedAt: Timestamp;
   lines?: JournalEntryLine[];
 }
 
 /** Create/update payload for a draft journal entry. */
 export interface JournalEntryDraftInput {
   entryDate: string;
-  postingDate: string;
+  accountingEffectiveDate: string;
   fiscalYearId: Id;
   fiscalPeriodId: Id;
-  entryType: JournalEntryType;
+  entryType: 'general' | 'opening' | 'sales' | 'purchase' | 'receipt' | 'payment' | 'adjustment' | 'transfer' | 'closing' | 'reversal';
   referenceNumber?: string;
   description?: string;
-  lines: Array<Omit<JournalEntryLine, 'id' | 'journalEntryId' | 'createdAt'>>;
+  lines: Array<Omit<JournalEntryLine, 'id' | 'journalEntryId' | 'createdAt'> & { id?: Id }>;
 }
 
 /** Fiscal year. */
+export interface DateRange {
+  startDate: string;
+  endDate: string;
+}
+
+export interface CalendarNameAndDates extends DateRange {
+  name: string;
+}
+
 export interface FiscalYear {
   id: Id;
   name: string;
   startDate: string;
   endDate: string;
   status: FiscalYearStatus;
+  createdById?: Id;
   closedById?: Id;
   closedAt?: Timestamp;
   createdAt: Timestamp;
@@ -128,6 +142,23 @@ export interface FiscalPeriod {
   status: PeriodStatus;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export interface FiscalCalendarPeriod extends FiscalPeriod {
+  sequence: number;
+  durationDays: number;
+  hasPostedHistory: boolean;
+  deletionBlock?: 'journals' | 'lifecycle';
+}
+
+export interface FiscalYearCoverage extends DateRange {
+  totalDays: number;
+  coveredDays: number;
+  uncoveredDays: number;
+  coveragePercentage: number;
+  periods: FiscalCalendarPeriod[];
+  missingRanges: DateRange[];
+  status: 'COMPLETE' | 'INCOMPLETE';
 }
 
 /** Customer. */

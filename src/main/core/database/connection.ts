@@ -22,6 +22,7 @@ export function openDatabase(filePath = getDatabasePath()): Database.Database {
       throw new Error('Could not enable WAL for the accounting database.');
     }
     db.pragma('foreign_keys = ON');
+    db.pragma('recursive_triggers = ON');
     db.pragma('synchronous = FULL');
     connection = db;
     return db;

@@ -3,6 +3,10 @@ import path from 'node:path';
 import { bootstrapApp } from './bootstrap/app';
 import { bootstrapDatabase, shutdownDatabase } from './bootstrap/database';
 import { registerIpcHandlers } from './ipc/ipcManager';
+import { requireSession } from './ipc/session';
+import { getDatabase } from './core/database/connection';
+import { AccountingService } from './core/accounting/accountingService';
+import { IntegrityScanRunner } from './core/accounting/infrastructure/integrityScanRunner';
 
 async function start(): Promise<void> {
   const userData = app.commandLine.getSwitchValue('user-data-dir');
@@ -20,7 +24,10 @@ async function start(): Promise<void> {
   await app.whenReady();
 
   bootstrapDatabase();
-  registerIpcHandlers();
+  const database = getDatabase();
+  const integrity = new IntegrityScanRunner(path.join(__dirname, 'integrityScanWorker.js'), database.name);
+  app.on('before-quit', () => integrity.cancel());
+  registerIpcHandlers(new AccountingService(database, requireSession), integrity);
   await bootstrapApp();
 }
 

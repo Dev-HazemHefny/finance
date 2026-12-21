@@ -1,7 +1,7 @@
 import { app, BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { clearSession } from '../ipc/session';
+import { clearSession, windowSession } from '../ipc/session';
 
 let mainWindow: BrowserWindow | null = null;
 const devOrigin = `http://127.0.0.1:${Number(process.env.ACCOUNTING_DEV_PORT ?? 5173)}`;
@@ -48,6 +48,16 @@ async function createWindow(): Promise<void> {
   mainWindow = window;
 
   const contents = window.webContents;
+  const owner = contents.id;
+  contents.on('before-input-event', (_event, input) => {
+    if (input.type === 'keyDown') windowSession.recordActivity(owner);
+  });
+  contents.on('before-mouse-event', (_event, input) => {
+    if (input.type === 'mouseDown' || input.type === 'mouseWheel') windowSession.recordActivity(owner);
+  });
+  contents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) clearSession(owner);
+  });
   contents.on('will-navigate', (event) => event.preventDefault());
   contents.on('will-redirect', (event) => event.preventDefault());
   contents.on('will-attach-webview', (event) => event.preventDefault());
@@ -55,9 +65,9 @@ async function createWindow(): Promise<void> {
   contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   contents.session.setPermissionCheckHandler(() => false);
   contents.session.on('will-download', denyDownload);
-  contents.on('render-process-gone', () => clearSession());
+  contents.on('render-process-gone', () => clearSession(owner));
   window.on('closed', () => {
-    clearSession();
+    clearSession(owner);
     mainWindow = null;
   });
   const session = contents.session;

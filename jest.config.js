@@ -14,12 +14,7 @@ module.exports = {
     '\\.(css|less|scss|sass)$': '<rootDir>/tests/__mocks__/styleMock.js',
   },
   setupFilesAfterEnv: ['<rootDir>/tests/setupTests.ts'],
-  collectCoverageFrom: [
-    'src/renderer/**/*.{ts,tsx}',
-    'src/main/**/*.{ts}',
-    '!src/renderer/app/**',
-    '!**/node_modules/**',
-  ],
+  collectCoverageFrom: ['src/**/*.{ts,tsx}', '!src/**/*.d.ts'],
   coverageDirectory: 'coverage',
   reporters: ['default'],
 }

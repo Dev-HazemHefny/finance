@@ -1,6 +1,7 @@
 ﻿export const messages = {
   en: {
     app: 'Financial Accounting', dashboard: 'Dashboard', preferences: 'Preferences',
+    accounts: 'Chart of Accounts', periods: 'Fiscal Periods', journals: 'Journal Entries', integrity: 'Integrity',
     overview: 'Financial overview', setup: 'First-run setup',
     setupHelp: 'Create the first administrator and company profile.',
     signInHelp: 'Sign in to continue', username: 'Username', password: 'Password',
@@ -13,9 +14,12 @@
     authError: 'Invalid username or password.',
     validationError: 'Check the information you entered.',
     appError: 'The application could not complete the request.',
+    sessionLocked: 'Your session ended. Sign in again to resume your work.',
+    navigation: 'Main navigation', skipContent: 'Skip to main content',
   },
   ar: {
     app: 'المحاسبة المالية', dashboard: 'لوحة التحكم', preferences: 'التفضيلات',
+    accounts: 'شجرة الحسابات', periods: 'الفترات المالية', journals: 'قيود اليومية', integrity: 'سلامة البيانات',
     overview: 'نظرة عامة مالية', setup: 'الإعداد الأولي',
     setupHelp: 'أنشئ حساب المسؤول الأول وملف الشركة.',
     signInHelp: 'سجّل الدخول للمتابعة', username: 'اسم المستخدم', password: 'كلمة المرور',
@@ -28,5 +32,7 @@
     authError: 'اسم المستخدم أو كلمة المرور غير صحيحة.',
     validationError: 'تحقق من البيانات التي أدخلتها.',
     appError: 'تعذّر على التطبيق إكمال الطلب.',
+    sessionLocked: 'انتهت جلستك. سجّل الدخول مجدداً لمتابعة عملك.',
+    navigation: 'التنقل الرئيسي', skipContent: 'انتقل إلى المحتوى الرئيسي',
   },
 };
