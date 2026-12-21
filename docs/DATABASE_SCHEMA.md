@@ -23,4 +23,13 @@ The migration first detects invalid posted history and aborts without modifying 
 
 Migration 0004 adds nullable request metadata for new idempotency records, strengthens destination-line immutability, protects journal-effective dates from fiscal period boundary changes, and protects historical account classifications. It checks open fiscal years, ordinary posting eligibility and exact reversal relationships at posting. Two indexes support ordered journal lists. Existing journal, line and audit records are preserved. The application connection enables recursive triggers to apply registered trigger protections to implicit operations on supported connections.
 
+## Migration 0006
+
+The chart migration checks legacy hierarchy, report group assignments and control account compatibility before applying changes. Unrooted, cyclic or incompatible legacy configurations require accounting review. The migration derives stored levels from valid parent links and preserves account IDs, account classifications, journal references and financial values.
+
+Triggers derive insert and moved-subtree levels, check reporting and control metadata, and reject invalid new parent relationships. The existing deletion guard protects journal, counterparty, cash and bank references. An index on `journal_entry_lines(account_id, journal_entry_id)` supports account-linked history checks. Template bindings reference stable account IDs and are removed on eligible account deletion. The migration adds five bilingual default report groups without overwriting existing groups.
+
 Audit scope, remaining integrity gaps and isolated verification are recorded in the [Phase 2 audit](audits/PHASE_2_AUDIT_REPORT.md).
+## Historical reference retention
+
+Migration `0007__historical_reference_retention.sql` rejects upgrades with unresolved foreign keys or invalid posted fiscal assignment. It changes neither amounts nor historical references. Journal inserts and calendar edits require valid calendar dates and an effective date in the assigned year and period. Fiscal and journal actor references and posted subsidiary control-account assignments survive deactivation. [R6 database integrity report](remediation/R6_DATABASE_INTEGRITY_REPORT.md)

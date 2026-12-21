@@ -108,67 +108,65 @@ Replay read outside the write transaction and reversal retries did not match dat
 
 ## P2-14 · MEDIUM · Custom fiscal periods
 
-Only generated monthly periods are exposed. Fiscal year editing is not exposed in the renderer. Bespoke calendars and year edits require application support. [src/main/core/accounting/accountingService.ts:779](../../src/main/core/accounting/accountingService.ts#L779), [src/renderer/features/accounting/AccountingPages.tsx:321](../../src/renderer/features/accounting/AccountingPages.tsx#L321)
+Bespoke fiscal calendars and fiscal year editing were absent from the desktop.
 
-- Recommended correction. Add dedicated period creation and a fiscal year edit form.
-- Implemented correction. Pending.
-- Status and evidence. Open. Service, IPC allowlist and UI reviewed.
+- Implemented correction. The fiscal calendar screen supports fiscal year edits, custom period creation and eligible edits and deletion, along with gaps and coverage. The Main Process validates each mutation and protects journal history.
+- Status and evidence. Closed in R1. SQLite integration and the production Electron workflow verified the custom calendar. [R1 report](../remediation/R1_FISCAL_CALENDAR_REPORT.md)
 
 ## P2-15 · MEDIUM · Journal UX
 
-List lacks full search/sort controls and account selection loads only the first account page. Detail lacks entry-specific audit. Large charts and research workflows are incomplete. [src/renderer/features/accounting/AccountingPages.tsx:565](../../src/renderer/features/accounting/AccountingPages.tsx#L565)
+The journal list lacks full search and sorting, and journal detail lacks entry-specific audit history. The prior account selector was limited to the first page.
 
 - Recommended correction. Add paged account lookup and journal search/sort and event filtering.
-- Implemented correction. Pending.
-- Status and evidence. Open. Renderer list and details inspected.
+- Implemented correction. R2 added a paged manual-journal Account Lookup. R3 added database-backed journal search, filters and sorting and the entry-specific audit timeline.
+- Status and evidence. Closed. Production Electron verified the journal controls and audit, and SQLite verified full-dataset matching and exact filters. [R2 report](../remediation/R2_CHART_OF_ACCOUNTS_REPORT.md) · [R3 report](../remediation/R3_JOURNAL_ENTRIES_REPORT.md)
 
 ## P2-16 · MEDIUM · Integrity and audit evidence
 
 Several corruption classes lack fixtures. Audit snapshots omit full line-by-line draft edits. Incomplete assurance and forensic reconstruction. [src/main/core/accounting/accountingService.ts:1458](../../src/main/core/accounting/accountingService.ts#L1458), [src/main/core/accounting/accountingService.ts:324](../../src/main/core/accounting/accountingService.ts#L324)
 
 - Recommended correction. Add corruption cases and structured journal change histories.
-- Implemented correction. Pending.
-- Status and evidence. Open. Matrix lists verified and pending checks.
+- Implemented correction. R3 added and verified complete persisted line snapshots for new edits, with an atomic rollback fixture and explicit treatment of legacy partial events.
+- Status and evidence. Resolved for the recorded scope. R3 verified transaction-bound journal audit snapshots and R7 verified independent corruption fixtures and the read-only scanner. [R3 report](../remediation/R3_JOURNAL_ENTRIES_REPORT.md) · [R7 report](../remediation/R7_INTEGRITY_PERFORMANCE_REPORT.md)
 
 ## P2-17 · MEDIUM · Architecture
 
 A Main service combines persistence, business rules, audit and scans. Changes have a large shared failure surface and policy tests need SQLite. [src/main/core/accounting/accountingService.ts:321](../../src/main/core/accounting/accountingService.ts#L321)
 
 - Recommended correction. Extract narrow repositories and pure rules in a follow-up design change.
-- Implemented correction. Pending.
-- Status and evidence. Open. Dependency and typecheck review.
+- Implemented correction. R4 separated domain policies, posting, transaction ownership, audit, SQLite repositories and application orchestration. Main composes the accounting facade at startup.
+- Status and evidence. Resolved in R4. The dependency and domain-boundary tests, production build and desktop smoke passed. [R4 report](../remediation/R4_ARCHITECTURE_REFACTOR_REPORT.md)
 
 ## P2-18 · MEDIUM · Development dependency exposure
 
 The lockfile contains a dev-only vulnerable tar dependency. Registry reports one high upstream package finding. Archive processing in the build chain remains exposed to upstream advisory conditions. [package-lock.json:4866](../../package-lock.json#L4866)
 
 - Recommended correction. Review compatible builder/tar changes and rerun clean packaging.
-- Implemented correction. Pending.
-- Status and evidence. Open. Live full and production npm audits.
+- Implemented correction. The refreshed lockfile resolves tar to 8.1.8 and vulnerable modern minimatch versions to 11.0.13.
+- Status and evidence. High-severity tar exposure resolved. The full audit still reports one moderate glob advisory propagated through 34 development package findings. Production audit is clear. [R9 report](../remediation/R9_SECURITY_RELEASE_REPORT.md)
 
 ## P2-19 · MEDIUM · Session policy
 
 Sessions expire at lifecycle events; time-based expiry has no implementation or documented duration. An idle unlocked desktop session remains active. [src/main/ipc/session.ts:5](../../src/main/ipc/session.ts#L5)
 
 - Recommended correction. Define idle/absolute policy and verify in Electron.
-- Implemented correction. Pending.
-- Status and evidence. Open. Session and lifecycle inspection.
+- Implemented correction. Main enforces owner-bound idle expiry, with a configurable 30-minute default, and invalidates sessions on credential or window lifecycle changes.
+- Status and evidence. Resolved in R5. Controlled-clock IPC tests and production Electron verified expiry and reauthentication. [R5 report](../remediation/R5_AUTHORIZATION_SECURITY_REPORT.md)
 
 ## P2-20 · MEDIUM · Calendar validation outside posting
 
-Existing year/period SQL date columns rely on bounds/overlap checks. Formal calendar parsing lives in the service. Imported or directly written non-posted rows can contain impossible dates. [migrations/0004__posting_invariants.sql:56](../../migrations/0004__posting_invariants.sql#L56), [migrations/0001__initial_schema.sql:142](../../migrations/0001__initial_schema.sql#L142)
+Year and period columns previously relied on date ordering, range and overlap constraints at the database layer.
 
-- Recommended correction. Add forward calendar validation and legacy diagnostic coverage.
-- Implemented correction. Pending.
-- Status and evidence. Open. Schema and service comparison.
+- Implemented correction. The fiscal calendar applies reusable ISO date validation in the service. Migration 0005 adds SQLite date checks for inserts and boundary updates and leaves prior rows intact. Coverage validates existing calendar dates before reporting totals.
+- Status and evidence. Closed for fiscal year and period validation in R1. The SQLite upgrade test preserved a legacy impossible date and verified rejection of new impossible dates while accepting leap day. [Migration 0005](../../migrations/0005__fiscal_calendar_protections.sql) · [R1 report](../remediation/R1_FISCAL_CALENDAR_REPORT.md)
 
 ## P2-21 · LOW · Desktop localization
 
 Journal statuses, entry types and some errors remain English in Arabic mode. Incomplete domain translation and screen-reader labeling. [src/renderer/features/accounting/AccountingPages.tsx:33](../../src/renderer/features/accounting/AccountingPages.tsx#L33)
 
 - Recommended correction. Complete translations and exercise keyboard/small-window cases.
-- Implemented correction. Pending.
-- Status and evidence. Open. Arabic and English smoke plus source inspection.
+- Implemented correction. R2 localized the chart and account lookup. R8 added localized financial and session feedback, Arabic date and money presentation, and labelled keyboard navigation.
+- Status and evidence. Resolved for the reported accounting and locale workflows. Production Electron verified the Arabic financial flow and small-window keyboard navigation. Manual assistive-technology coverage is recorded separately. [R8 report](../remediation/R8_ACCESSIBILITY_LOCALIZATION_REPORT.md)
 
 ## P2-22 · LOW · Settings and integrity UX
 
@@ -183,8 +181,8 @@ A text field used a controlled value without a change handler; pristine integrit
 The synchronous scan evaluates the ledger from Main and reads lines per entry. At the representative fixture size it occupied its caller for an observed median of 10.7 seconds. [AccountingService](../../src/main/core/accounting/accountingService.ts#L1458), [benchmark](PHASE_2_TEST_RESULTS.md)
 
 - Recommended correction. Reduce repeated statement work and evaluate a consistent read snapshot off the desktop main thread.
-- Implemented correction. Pending.
-- Status and evidence. Open. Five measured scans on the 10,000-entry fixture.
+- Implemented correction. Streamed exact accounting checks in a dedicated read-only worker with one SQLite snapshot.
+- Status and evidence. Resolved in R7. Production and packaged smoke verified the worker. The 100,000-line benchmark measured 634.80 ms median scan time and 5.90 ms p95 concurrent IPC. [Performance report](../remediation/PHASE_2_PERFORMANCE_REPORT.md)
 
 ## P2-24 · LOW · Coverage instrumentation
 
@@ -199,5 +197,5 @@ The Main glob used single-item brace expansion and the old configuration exclude
 The shared Money.format method converts minor units to a Number in major units before formatting. At the supported safe-integer boundary, Intl displayed EGP 90,071,992,547,409.90 for 9,007,199,254,740,991 minor units. That helper is outside the Phase 2 journal display paths and has no database effect. [Money](../../src/shared/types/money.ts#L174)
 
 - Recommended correction. Supply an exact decimal value to localized formatting while preserving caller formatting options.
-- Implemented correction. Pending for the shared formatter. The scoped Phase 2 renderer uses exact minor-unit formatting.
-- Status and evidence. Open. Reproduced using the installed Node Intl formatter at the maximum safe minor-unit value.
+- Implemented correction. The shared formatter supplies the exact minor-unit decimal to the runtime's locale formatter. Arabic grouped input preserves the exact stored value.
+- Status and evidence. Resolved in R8. Unit and renderer tests verify both signs at the safe-integer boundary and the Arabic decimal round trip. [R8 report](../remediation/R8_ACCESSIBILITY_LOCALIZATION_REPORT.md)

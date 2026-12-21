@@ -41,3 +41,19 @@ Run `$env:ACCOUNTING_AUDIT_BENCHMARK = '1'; npm.cmd test -- --runInBand tests/ac
 | Integrity scan | 10,726.83 |
 
 Queries are medians of five runs, posting is the median of 10,000, and the reversal was timed once. Node/Jest RSS was 495 MiB. This figure is the benchmark process working set. The benchmark passed with exit code 0. Jest reported a delayed shutdown during the loaded host run. Actual Electron startup time and memory under this dataset were unmeasured. The filtered page uses `idx_journal_entries_status_list_dates`; the contains search scans the ledger. The integrity scanner reads journal lines with a reused statement per entry and still blocks its synchronous caller for an observed median of 10.7 seconds. IPC serialization and React rendering in the representative workload were unmeasured.
+## Final remediation execution
+
+The following results use the migration 0007 code, final authorization changes, and the patched dependency lockfile, except where the earlier isolated performance samples are explicitly identified. All Electron runs used disposable profiles.
+
+| Verification | Final observed result |
+| --- | --- |
+| Pinned npm 11.21.3 clean install | Exit 0 in a source copy created without dependencies or build output. 983 packages installed. |
+| TypeScript, lint and production build | Exit 0. Typecheck, Main, Preload, worker and renderer bundles completed through the standard build. |
+| Jest full regression | Exit 0. 90 passed across 11 suites. Two opt-in tests ran separately. |
+| Jest coverage | Exit 0. 90 passed. Statements 63.50%, branches 48.38%, functions 57.58%, lines 66.66%. |
+| Two opt-in performance cases | Both exited 0. The persisted and service-seeded fixtures each exercised 1,000 accounts, 10,000 journals and 100,000 lines. A separate production Electron measurement passed all 16 scan-overlap probes. [Performance report](../remediation/PHASE_2_PERFORMANCE_REPORT.md) |
+| Development and clean production Electron | Both exited 0. The tested accounting flow includes independent Arabic approval, posting and reversal, session reauthentication, and simultaneous duplicate and post-versus-lock requests. |
+| Unpacked x64 Windows Electron | Exit 0 with the complete workflow. Native SQLite, worker scans and seven resource migrations loaded successfully. |
+| NSIS package and archive | Build and 7-Zip integrity test exited 0. The artifact reports product version 1.0.0 and is unsigned. [Release report](../remediation/R9_SECURITY_RELEASE_REPORT.md) |
+| npm advisory checks | Production exited 0 with zero findings. Full tree exited 1 with 34 moderate findings from one direct development glob advisory and zero high or critical findings. |
+| Installed Windows lifecycle | Not verified. Windows Sandbox was unavailable and Hyper-V access was denied. |

@@ -1,0 +1,19 @@
+# R6 database integrity and historical retention
+
+Accepted on the database and accounting gate. The starting schema was 0006. Migration 0007 creates indexes and triggers and runs a transactional integrity preflight. It performs no financial data updates. SQLite aborts the migration on unresolved foreign keys or an invalid posted fiscal assignment and rolls back the pending migration batch. Existing values remain available for review in the source database. [Migration 0007](../../migrations/0007__historical_reference_retention.sql)
+
+| Relationship | Retention rule |
+| --- | --- |
+| Journal header and lines | Existing triggers protect posted and legacy reversed headers and lines. Draft deletion may cascade to its lines, and the application retains a deletion snapshot in the audit. A unique index protects journal numbers and another protects each line number within its journal. |
+| Accounts and report groups | Referenced account IDs and historical reporting classifications are retained by the accounting migrations. Account names are current display metadata. New journal audit snapshots retain stored journal and line attributes, including account IDs. |
+| Fiscal years and periods | The service and SQLite require calendar boundaries and matching journal assignment. Existing protections preserve referenced boundaries, and new draft inserts and calendar edits validate all three date columns. Document date and accounting effective date can differ. |
+| Creators, approvers, posters and reversal actors | Journal creators are required foreign keys. Migration 0007 blocks deletion of stored approver and poster IDs. Reversal drafts retain their creator and audit actor under the existing journal and audit relationships. |
+| Fiscal operation actors | Migration 0007 retains stored year creator and closer IDs and period lock, close and reopen actors. User deactivation keeps each stored ID. |
+| Customers and suppliers | Posted-line immutability blocks subsidiary deletion when it would null a posted reference. Migration 0007 preserves recorded control-account assignments used by posted lines. Deactivation preserves the links. |
+| Audit actors and configuration | Audit records are append-only through application SQLite connections. Accounting configuration changes keep previous and new values through the accounting transaction. User creation and role assignment record the acting user and assigned role IDs in the same transaction. First-run setup retains its existing setup event. |
+
+The SQL constraints cover identity and relationship uniqueness, exact integer minor units and one positive side per line. Existing posting triggers require balanced totals, an open year and period, and exact reversal correspondence. Migration 0007 preserves valid historical rows with closed periods or inactive account holders. Prior missing optional metadata remains missing. Privileged access to the machine and database file remains outside SQLite audit protection.
+
+Verification includes a Phase 1 upgrade, four later starting schema versions, an invalid historical journal date that aborts the upgrade, valid subsidiary records accepted under the former posting policy, no-op repeated startup, and SQL checks for fiscal actor retention, post immutability, and audit append-only behavior. The forced-termination fixture tests an isolated writer process and WAL recovery. The deferred-foreign-key case tests a failed commit. Physical power-loss and storage failure require separate evidence. [Database integration tests](../../tests/integration/database.test.ts)
+
+The full regression passed 86 tests across 11 suites with two opt-in skips in 61.07 seconds. The focused database run passed all 16 tests, including the four schema-era upgrades and direct subsidiary protections. The production build including typecheck and lint passed.

@@ -73,3 +73,6 @@ General Ledger, Trial Balance, subsidiary ledgers, customer/supplier management,
 ## Phase 2 audit
 
 The 11 December 2026 audit found the core posting and reversal regressions passed and identified remaining acceptance gaps. Phase 2 is **REJECTED** at the current gate. See the [audit report](docs/audits/PHASE_2_AUDIT_REPORT.md), [test results](docs/audits/PHASE_2_TEST_RESULTS.md), and [acceptance report](docs/audits/PHASE_2_ACCEPTANCE_REPORT.md).
+## Phase 2 release verification
+
+The Windows desktop and accounting regression evidence is available in the final remediation report. Phase 2 acceptance remains open pending the isolated Windows installer lifecycle. [Remediation report](docs/remediation/PHASE_2_REMEDIATION_REPORT.md) · [Acceptance decision](docs/remediation/PHASE_2_FINAL_ACCEPTANCE.md)

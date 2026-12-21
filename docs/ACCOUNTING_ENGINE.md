@@ -5,8 +5,9 @@ Phase 2 implements the core accounting domain in a reusable Main-process service
 ## Architecture
 
 - `Money` parses exact decimal strings, normalizes Arabic digits and separators, rejects excess precision, and can serialize a Money value as a string; current journal IPC fields are safe integer minor-unit numbers.
-- `AccountingService` owns account, fiscal-period, journal, posting, reversal, audit, and integrity workflows.
-- SQLite transactions protect all financial mutations. Posted rows and their lines are immutable through database triggers.
+- `AccountingService` is the composition and compatibility facade. Domain functions implement exact line validation, account eligibility, lifecycle, approval and numbering rules independently of SQLite.
+- `JournalPostingService` coordinates the single posting transition used by ordinary journals and automatic reversals. The journal repository persists lines, headers and idempotency records. Numbering and audit writes share the same immediate SQLite transaction.
+- SQLite triggers protect posted rows and lines. Chart, calendar and settings use cases have explicit repository interfaces, and integrity queries use a focused SQLite reader.
 - Zod validates transport payloads; Main session and live role permissions remain the authorization boundary.
 - The posted journal ledger is the only financial source for future reports.
 
@@ -14,9 +15,10 @@ Phase 2 implements the core accounting domain in a reusable Main-process service
 flowchart LR
   UI[React accounting screens] --> IPC[Typed IPC + Zod]
   IPC --> Auth[Session and permissions]
-  Auth --> Service[AccountingService]
-  Service --> Domain[Validation and Money]
-  Service --> SQLite[(SQLite transaction)]
+  Auth --> Service[Accounting facade and use cases]
+  Service --> Domain[Accounting domain policies]
+  Service --> Persistence[Repository and transaction contracts]
+  Persistence --> SQLite[(SQLite transaction)]
   SQLite --> Audit[Append-only audit]
   SQLite --> Ledger[Posted journal ledger]
   Ledger --> Integrity[Integrity verification]
@@ -77,3 +79,6 @@ The account template is stored as editable seed metadata and initialized explici
 ## Phase 2 audit corrections
 
 Manual posting and direct reversal posting use the same posting transition. With mandatory approval enabled, the reversal command saves an independently reviewable draft and allocates the final number when it posts. Reversal lines come from the original and preserve accounts and subsidiary references, including valid historical inactive accounts. A post or reversal retry resolves idempotency inside its immediate transaction. The integrity service accumulates exact per-entry totals and reports structural problems without repair. See the [accounting verification](audits/PHASE_2_ACCOUNTING_VERIFICATION.md).
+## Reviewed versions and integrity scanning
+
+Journal approval checks the reviewed version in the same transaction as its state mutation and audit. A draft changed after the review requires the current version. Integrity scanning uses one ordered SQLite stream and exact integer aggregates in a read-only production worker. [Accounting policies](specifications/ACCOUNTING_POLICIES.md) · [Integrity verification](remediation/R7_INTEGRITY_PERFORMANCE_REPORT.md)

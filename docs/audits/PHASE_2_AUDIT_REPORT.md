@@ -2,6 +2,12 @@
 
 ## Executive summary
 
+### Remediation reassessment
+
+The final audit verified 61 of 68 requirements at 90.75 weighted points, compared with 44 of 68 and 67.98 points at the original audit. Production, development and unpacked Windows smoke passed on the patched lockfile. The required installed-system lifecycle was unavailable on this Windows host. The final Phase 2 decision is rejected. The remaining development glob advisory and other evidence limits are recorded in the final matrix and release report. The sections below retain the original findings. [Final acceptance](../remediation/PHASE_2_FINAL_ACCEPTANCE.md) · [Final matrix](PHASE_2_REQUIREMENTS_MATRIX.md) · [R9 release evidence](../remediation/R9_SECURITY_RELEASE_REPORT.md)
+
+### Original audit findings
+
 **REJECTED. Phase 3 is not ready.** The independent audit found and corrected defects affecting reversal approval, posted-line protection, manual and control-account posting, fiscal locks, numbering, role grant restoration, concurrency, audit atomicity, integrity scanning and actual desktop workflows. The supported SQLite paths reconcile all ten accounting scenarios. Remaining mandatory feature and verification gaps include individually custom accounting periods, complete desktop journal search and account selection, and comprehensive security and integrity coverage. [Acceptance report](PHASE_2_ACCEPTANCE_REPORT.md)
 
 Audited product version 1.0.0 at Git commit `9851dacecaad12e37185fe9999afaa6032d57377`, with audit corrections in the working tree. Audit date 11 December 2026. The baseline was clean at inspection. The audit used the supplied Phase 2 audit scope, local technical and business documentation, actual TypeScript/React/Electron code, SQLite migrations, test fixtures and live registry data. The workspace lacks standalone original Master and Phase 2 implementation prompts and the standalone Phase 1 verification report. The requirements matrix identifies the resulting comparison limits. [Requirements matrix](PHASE_2_REQUIREMENTS_MATRIX.md)

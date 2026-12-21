@@ -22,9 +22,13 @@ const appSlice = createSlice({
   reducers: {
     setUser(state, action: PayloadAction<AppState['user']>) {
       state.user = action.payload;
+      if (!action.payload) state.permissions = [];
     },
     setPermissions(state, action: PayloadAction<string[]>) {
-      state.permissions = action.payload;
+      if (state.permissions.length !== action.payload.length ||
+          action.payload.some((permission, index) => state.permissions[index] !== permission)) {
+        state.permissions = action.payload;
+      }
     },
     setLocale(state, action: PayloadAction<'ar' | 'en'>) {
       state.locale = action.payload;

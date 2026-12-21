@@ -31,3 +31,6 @@ Phase 2 does not implement report screens, opening balances, customer/supplier m
 ## Phase 2 acceptance gate on 11 December 2026
 
 The independent audit classified Phase 2 as **REJECTED**. Entry into Phase 3 remains gated on the mandatory requirements and evidence listed in the [acceptance report](audits/PHASE_2_ACCEPTANCE_REPORT.md).
+## Phase 2 acceptance status
+
+The remediated accounting engine and desktop evidence are recorded in the final audit. Release acceptance is rejected because isolated installed-system lifecycle verification remains open. [Final Phase 2 decision](remediation/PHASE_2_FINAL_ACCEPTANCE.md)

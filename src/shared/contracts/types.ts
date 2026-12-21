@@ -6,11 +6,12 @@
 
 import type {
   Account,
-  AccountNode,
   JournalEntry,
   JournalEntryDraftInput,
   FiscalYear,
   FiscalPeriod,
+  FiscalYearCoverage,
+  CalendarNameAndDates,
   Customer,
   Supplier,
   User,
@@ -23,6 +24,8 @@ import type {
 } from '@shared/types';
 import { IPC_CHANNELS } from './channels';
 import type { ChannelName } from './channels';
+import type { z } from 'zod';
+import type { JournalAuditListSchema, JournalEntryListSchema } from './schemas';
 
 /** Standardized IPC response envelope. */
 export interface IPCResponse<T = unknown> {
@@ -86,8 +89,22 @@ export interface ListRequest {
 /* Chart of accounts                                                          */
 /* -------------------------------------------------------------------------- */
 
-export interface AccountTreeResponse {
-  accounts: AccountNode[];
+export interface AccountResult extends Account {
+  hasChildren: boolean;
+  ancestors: Pick<Account, 'id' | 'code' | 'nameAr' | 'nameEn'>[];
+}
+
+export interface AccountReportGroup {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  section: string;
+  statementType: 'balance_sheet' | 'income_statement';
+}
+
+export interface AccountLookupRequest extends AccountListRequest {
+  context: 'manual-journal' | 'parent-account' | 'general';
+  excludeId?: string;
 }
 
 export interface AccountCreateRequest {
@@ -116,7 +133,10 @@ export interface AccountUpdateRequest {
 }
 
 export interface AccountListRequest extends ListRequest {
-  accountType?: Account['accountType'];
+  sortBy?: 'code' | 'nameEn' | 'nameAr' | 'accountType' | 'level';
+  parentId?: string | null;
+  control?: Account['controlAccountCategory'] | 'none';
+  accountType?: `${Account['accountType']}`;
   active?: boolean;
   posting?: boolean;
 }
@@ -124,9 +144,11 @@ export interface AccountListRequest extends ListRequest {
 export interface IntegrityResult {
   check: string;
   severity: 'error' | 'warning';
+  entityType: 'journal_entry' | 'journal_line' | 'fiscal_year' | 'fiscal_period' | 'account' | 'source_document' | 'database';
   affectedEntity: string;
   description: string;
   remediation: string;
+  details?: Record<string, string>;
 }
 
 /** -------------------------------------------------------------------------- */
@@ -157,11 +179,28 @@ export interface JournalEntryReverseResponse {
   originalEntry: JournalEntry;
 }
 
-export interface JournalEntryListRequest extends ListRequest {
-  status?: JournalEntry['status'];
-  entryType?: JournalEntry['entryType'];
-  fromDate?: string;
-  toDate?: string;
+export type JournalEntryListRequest = z.input<typeof JournalEntryListSchema>;
+export type JournalAuditListRequest = z.input<typeof JournalAuditListSchema>;
+
+export interface JournalSummary extends Omit<JournalEntry, 'lines'> {
+  fiscalYearName: string;
+  fiscalPeriodName: string;
+  creatorName: string;
+  approverName?: string;
+  posterName?: string;
+  originalNumber?: string;
+  reversalId?: string;
+  reversalNumber?: string;
+  reversalStatus?: JournalEntry['status'];
+}
+
+export type JournalDetails = JournalSummary & Pick<JournalEntry, 'lines'> & { reversalReason?: string };
+export type JournalAuditEvent = AuditLog & { actorName?: string; reason?: string };
+
+export interface JournalQueryOptions {
+  actors: { id: string; name: string }[];
+  approvalRequired: boolean;
+  segregationOfDuties: boolean;
 }
 
 export interface JournalEntryPostRequest {
@@ -321,9 +360,11 @@ export type IPCContracts = {
   [IPC_CHANNELS.ROLES_LIST]: { req: never; res: Role[] };
   [IPC_CHANNELS.PERMISSIONS_LIST]: { req: never; res: Permission[] };
 
-  [IPC_CHANNELS.ACCOUNTS_LIST]: { req: AccountListRequest; res: PaginatedResult<Account> };
-  [IPC_CHANNELS.ACCOUNTS_GET]: { req: { id: string }; res: Account };
-  [IPC_CHANNELS.ACCOUNTS_TREE]: { req: never; res: AccountTreeResponse };
+  [IPC_CHANNELS.ACCOUNTS_LIST]: { req: AccountListRequest; res: PaginatedResult<AccountResult> };
+  [IPC_CHANNELS.ACCOUNTS_GET]: { req: { id: string }; res: AccountResult };
+  [IPC_CHANNELS.ACCOUNTS_TREE]: { req: AccountListRequest; res: PaginatedResult<AccountResult> };
+  [IPC_CHANNELS.ACCOUNTS_LOOKUP]: { req: AccountLookupRequest; res: PaginatedResult<AccountResult> };
+  [IPC_CHANNELS.ACCOUNTS_REPORT_GROUPS]: { req: never; res: AccountReportGroup[] };
   [IPC_CHANNELS.ACCOUNTS_CREATE]: { req: AccountCreateRequest; res: Account };
   [IPC_CHANNELS.ACCOUNTS_UPDATE]: { req: AccountUpdateRequest; res: Account };
   [IPC_CHANNELS.ACCOUNTS_DELETE]: { req: { id: string }; res: { ok: boolean } };
@@ -337,6 +378,10 @@ export type IPCContracts = {
   [IPC_CHANNELS.FISCAL_YEARS_UPDATE]: { req: { id: string; name?: string; startDate?: string; endDate?: string }; res: FiscalYear };
   [IPC_CHANNELS.FISCAL_YEARS_CLOSE]: { req: { id: string }; res: FiscalYear };
   [IPC_CHANNELS.FISCAL_PERIODS_LIST]: { req: { fiscalYearId?: string }; res: FiscalPeriod[] };
+  [IPC_CHANNELS.FISCAL_PERIODS_CREATE]: { req: CalendarNameAndDates & { fiscalYearId: string }; res: FiscalPeriod };
+  [IPC_CHANNELS.FISCAL_PERIODS_UPDATE]: { req: Partial<CalendarNameAndDates> & { id: string }; res: FiscalPeriod };
+  [IPC_CHANNELS.FISCAL_PERIODS_DELETE]: { req: { id: string }; res: { ok: true } };
+  [IPC_CHANNELS.FISCAL_PERIODS_COVERAGE]: { req: { fiscalYearId: string }; res: FiscalYearCoverage };
   [IPC_CHANNELS.FISCAL_PERIODS_GENERATE]: { req: { fiscalYearId: string }; res: FiscalPeriod[] };
   [IPC_CHANNELS.FISCAL_PERIODS_OPEN]: { req: { id: string }; res: FiscalPeriod };
   [IPC_CHANNELS.FISCAL_PERIODS_LOCK]: { req: { id: string; reason?: string }; res: FiscalPeriod };
@@ -344,18 +389,21 @@ export type IPCContracts = {
   [IPC_CHANNELS.FISCAL_PERIODS_REOPEN]: { req: { id: string; reason?: string }; res: FiscalPeriod };
   [IPC_CHANNELS.FISCAL_PERIODS_UNLOCK]: { req: { id: string; reason?: string }; res: FiscalPeriod };
 
-  [IPC_CHANNELS.JOURNAL_ENTRIES_LIST]: { req: JournalEntryListRequest; res: PaginatedResult<JournalEntry> };
-  [IPC_CHANNELS.JOURNAL_ENTRIES_GET]: { req: { id: string }; res: JournalEntry };
+  [IPC_CHANNELS.JOURNAL_ENTRIES_LIST]: { req: JournalEntryListRequest; res: PaginatedResult<JournalSummary> };
+  [IPC_CHANNELS.JOURNAL_ENTRIES_GET]: { req: { id: string }; res: JournalDetails };
+  [IPC_CHANNELS.JOURNAL_ENTRIES_AUDIT]: { req: JournalAuditListRequest; res: PaginatedResult<JournalAuditEvent> };
+  [IPC_CHANNELS.JOURNAL_ENTRIES_OPTIONS]: { req: never; res: JournalQueryOptions };
   [IPC_CHANNELS.JOURNAL_ENTRIES_CREATE_DRAFT]: { req: JournalEntryCreateRequest; res: JournalEntryResponse };
   [IPC_CHANNELS.JOURNAL_ENTRIES_UPDATE_DRAFT]: { req: { id: string; expectedVersion: number; entry: JournalEntryDraftInput }; res: JournalEntryResponse };
   [IPC_CHANNELS.JOURNAL_ENTRIES_DELETE_DRAFT]: { req: { id: string }; res: { ok: boolean } };
   [IPC_CHANNELS.JOURNAL_ENTRIES_DUPLICATE]: { req: { id: string }; res: JournalEntryResponse };
   [IPC_CHANNELS.JOURNAL_ENTRIES_VALIDATE]: { req: { id: string }; res: JournalEntryValidateResponse };
-  [IPC_CHANNELS.JOURNAL_ENTRIES_APPROVE]: { req: { id: string }; res: JournalEntryResponse };
+  [IPC_CHANNELS.JOURNAL_ENTRIES_APPROVE]: { req: { id: string; expectedVersion: number }; res: JournalEntryResponse };
   [IPC_CHANNELS.JOURNAL_ENTRIES_RETURN_FOR_EDITING]: { req: { id: string }; res: JournalEntryResponse };
   [IPC_CHANNELS.JOURNAL_ENTRIES_POST]: { req: JournalEntryPostRequest; res: JournalEntryPostResponse };
   [IPC_CHANNELS.JOURNAL_ENTRIES_REVERSE]: { req: JournalEntryReverseRequest; res: JournalEntryReverseResponse };
   [IPC_CHANNELS.ACCOUNTING_INTEGRITY_CHECK]: { req: never; res: IntegrityResult[] };
+  [IPC_CHANNELS.ACCOUNTING_INTEGRITY_CANCEL]: { req: never; res: { cancelled: boolean } };
   [IPC_CHANNELS.ACCOUNTING_SETTINGS_LIST]: { req: never; res: SettingItem[] };
   [IPC_CHANNELS.ACCOUNTING_SETTINGS_SET]: { req: { key: string; value: string }; res: SettingItem };
 

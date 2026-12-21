@@ -80,6 +80,13 @@ export function createMoney(amount: number, currency: CurrencyCode): Money {
     throw new Error(`Money amount ${amount} exceeds safe integer range`);
   }
   const minorUnits = BigInt(amount);
+  const precision = CURRENCY_PRECISION[currency];
+
+  function decimal(): string {
+    const absolute = minorUnits < 0n ? -minorUnits : minorUnits;
+    const divisor = 10n ** BigInt(precision);
+    return `${minorUnits < 0n ? '-' : ''}${absolute / divisor}.${String(absolute % divisor).padStart(precision, '0')}`;
+  }
 
   const isZero = amount === 0;
   const isPositive = amount > 0;
@@ -163,22 +170,18 @@ export function createMoney(amount: number, currency: CurrencyCode): Money {
       return minorUnits.toString();
     },
     toString(): string {
-      const sign = this.amount < 0 ? '-' : '';
-      const abs = minorUnits < 0n ? -minorUnits : minorUnits;
-      const precision = CURRENCY_PRECISION[this.currency];
-      const divisor = 10n ** BigInt(precision);
-      const major = abs / divisor;
-      const minor = abs % divisor;
-      return `${sign}${major}.${String(minor).padStart(precision, '0')} ${this.currency}`;
+      return `${decimal()} ${this.currency}`;
     },
     format(options?: Intl.NumberFormatOptions): string {
-      return new Intl.NumberFormat('en-EG', {
+      const formatter = new Intl.NumberFormat('en-EG', {
         style: 'currency',
         currency: this.currency,
-        minimumFractionDigits: CURRENCY_PRECISION[this.currency],
-        maximumFractionDigits: CURRENCY_PRECISION[this.currency],
+        minimumFractionDigits: precision,
+        maximumFractionDigits: precision,
         ...options,
-      }).format(this.toMajorUnits());
+      });
+      // The supported Intl runtime accepts exact decimal strings. The TypeScript library declaration omits that overload.
+      return (formatter.format as typeof formatter.format & ((value: string) => string))(decimal());
     },
   };
 }
@@ -189,9 +192,11 @@ export function createMoney(amount: number, currency: CurrencyCode): Money {
  */
 export function parseMoney(value: string, currency: CurrencyCode): Money {
   assertCurrency(currency);
-  const normalized = value.trim()
+  const decimalInput = value.trim().replace(/^\u061c(?=[+-])/, '')
     .replace(/[٠-٩]/g, (digit) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(digit)))
     .replace(/[٫,]/g, '.');
+  const normalized = /^[+-]?\d{1,3}(?:٬\d{3})+(?:\.\d+)?$/.test(decimalInput)
+    ? decimalInput.replace(/٬/g, '') : decimalInput;
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)) {
     throw new Error(`Invalid monetary decimal value: ${value}`);
   }

@@ -26,3 +26,10 @@ Phase 2 tests cover exact Money parsing/serialization, migration upgrade and SQL
 ## Audit verification on 11 December 2026
 
 The independent suite queries persisted ledger rows for scenarios A?J, injects test-only posting and reversal failures, checks permissions and seeding, and tests independent SQLite writer contention. The opt-in 1,000-account / 10,000-entry / 100,000-line benchmark uses `ACCOUNTING_AUDIT_BENCHMARK=1`. Desktop smoke runs the accounting path through UI and IPC using a fresh temporary profile and repeats authentication after restart. Actual results are in the [audit test record](audits/PHASE_2_TEST_RESULTS.md).
+
+## R2 verification
+
+The default suite includes a 1,076-account SQLite fixture, the capital/equipment/service/depreciation scenario, direct SQL invariants, rollback on failed account audits and live permission checks. Lookup renderer tests cover keyboard selection, clearing, stable-ID recovery and stale replies. Production Electron smoke runs against a separate chart of over 1,000 accounts. It covers chart edits, tree and table navigation, journal selection, bilingual keyboard workflows and persistence after restart. Query timing and payload estimates come from SQLite and serialized JSON. Desktop measurements include the search debounce, IPC, renderer updates and test-harness overhead. [R2 report](remediation/R2_CHART_OF_ACCOUNTS_REPORT.md)
+## Phase 2 remediation evidence
+
+Use the pinned npm version for a clean dependency install, then run typecheck, lint, build, Jest, coverage and Electron smoke in development, production and packaged modes. The two opt-in performance cases and representative Electron integrity benchmark run separately. Installer lifecycle tests require an isolated Windows install environment with disposable financial data. [Final command results](audits/PHASE_2_TEST_RESULTS.md) · [Release evidence](remediation/R9_SECURITY_RELEASE_REPORT.md)

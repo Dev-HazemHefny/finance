@@ -36,3 +36,6 @@ The audited posting and reversal paths satisfy the independent accounting scenar
 - Resolve remaining architecture and long-running integrity scan findings against agreed requirements.
 
 [Requirements matrix](PHASE_2_REQUIREMENTS_MATRIX.md) · [Defect register](PHASE_2_DEFECT_REGISTER.md) · [Test results](PHASE_2_TEST_RESULTS.md)
+## Final remediation decision
+
+Phase 2 remains rejected under the original gate. The remediated application passed the clean desktop and accounting checks, but the required Windows installer lifecycle was unavailable in an isolated environment. The current audit verifies 61 of 68 original requirements. The earlier assessment above records the historical baseline. [Final decision](../remediation/PHASE_2_FINAL_ACCEPTANCE.md)

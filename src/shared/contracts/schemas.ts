@@ -71,80 +71,100 @@ export const UserDeleteSchema = z.object({
 });
 
 /** Chart of Accounts */
-export const AccountCreateSchema = z.object({
-  code: NonEmptyString,
-  nameAr: NonEmptyString,
-  nameEn: NonEmptyString,
-  parentId: z.string().optional(),
+export const AccountCreateSchema = z.strictObject({
+  code: NonEmptyString.max(128),
+  nameAr: NonEmptyString.max(256),
+  nameEn: NonEmptyString.max(256),
+  parentId: NonEmptyString.max(128).optional(),
   accountType: z.enum(['assets', 'liabilities', 'equity', 'revenue', 'expenses']),
   subtype: z.string().trim().min(1),
   normalBalance: z.enum(['debit', 'credit']),
-  description: z.string().optional(),
-  isPosting: z.coerce.boolean().default(true),
-  isControlAccount: z.coerce.boolean().default(false),
+  description: z.string().max(4000).optional(),
+  isPosting: z.boolean().default(true),
+  isControlAccount: z.boolean().default(false),
   controlAccountCategory: z.enum(['accounts_receivable', 'accounts_payable']).optional(),
-  isActive: z.coerce.boolean().default(true),
-  reportGroupId: z.string().optional(),
+  isActive: z.boolean().default(true),
+  reportGroupId: NonEmptyString.max(128).optional(),
 });
 
-export const AccountUpdateSchema = z.object({
+export const AccountUpdateSchema = z.strictObject({
   id: NonEmptyString,
-  patch: z.object({
-    code: NonEmptyString.optional(),
-    nameAr: NonEmptyString.optional(),
-    nameEn: NonEmptyString.optional(),
-    parentId: z.string().optional().nullable(),
+  patch: z.strictObject({
+    code: NonEmptyString.max(128).optional(),
+    nameAr: NonEmptyString.max(256).optional(),
+    nameEn: NonEmptyString.max(256).optional(),
+    parentId: NonEmptyString.max(128).optional().nullable(),
     accountType: z.enum(['assets', 'liabilities', 'equity', 'revenue', 'expenses']).optional(),
     subtype: z.string().optional(),
     normalBalance: z.enum(['debit', 'credit']).optional(),
-    description: z.string().optional(),
-    isPosting: z.coerce.boolean().optional(),
-    isControlAccount: z.coerce.boolean().optional(),
+    description: z.string().max(4000).optional(),
+    isPosting: z.boolean().optional(),
+    isControlAccount: z.boolean().optional(),
     controlAccountCategory: z.enum(['accounts_receivable', 'accounts_payable']).optional().nullable(),
-    isActive: z.coerce.boolean().optional(),
-    reportGroupId: z.string().optional().nullable(),
+    isActive: z.boolean().optional(),
+    reportGroupId: NonEmptyString.max(128).optional().nullable(),
   }),
 });
 
-export const AccountDeactivateSchema = z.object({
+export const AccountDeactivateSchema = z.strictObject({
   id: NonEmptyString,
 });
 
-export const AccountListSchema = ListRequestSchema.extend({
+export const AccountListSchema = z.strictObject({
+  page: z.number().int().min(1).max(1_000_000).optional(),
+  pageSize: z.number().int().min(1).max(100).optional(),
+  search: z.string().trim().max(128).optional(),
+  sortBy: z.enum(['code', 'nameEn', 'nameAr', 'accountType', 'level']).optional(),
+  sortDir: z.enum(['asc', 'desc']).optional(),
+  parentId: NonEmptyString.max(128).nullable().optional(),
+  control: z.enum(['none', 'accounts_receivable', 'accounts_payable']).optional(),
   accountType: z.enum(['assets', 'liabilities', 'equity', 'revenue', 'expenses']).optional(),
-  active: z.coerce.boolean().optional(),
-  posting: z.coerce.boolean().optional(),
+  active: z.boolean().optional(),
+  posting: z.boolean().optional(),
+});
+
+export const AccountLookupSchema = AccountListSchema.extend({
+  context: z.enum(['manual-journal', 'parent-account', 'general']),
+  excludeId: NonEmptyString.max(128).optional(),
 });
 
 /** Fiscal years & periods */
-export const FiscalYearCreateSchema = z.object({
+export const FiscalYearCreateSchema = z.strictObject({
   name: NonEmptyString,
   startDate: DateString,
   endDate: DateString,
 });
 
-export const FiscalYearUpdateSchema = z.object({
+export const FiscalYearUpdateSchema = z.strictObject({
   id: NonEmptyString,
   name: NonEmptyString.optional(),
   startDate: DateString.optional(),
   endDate: DateString.optional(),
 });
 
-export const FiscalPeriodIdSchema = z.object({
+export const FiscalPeriodIdSchema = z.strictObject({
   id: NonEmptyString,
 });
 
-export const FiscalPeriodGenerateSchema = z.object({
+export const FiscalPeriodGenerateSchema = z.strictObject({
   fiscalYearId: NonEmptyString,
 });
 
-export const FiscalPeriodActionSchema = z.object({
+export const FiscalPeriodsListSchema = z.strictObject({
+  fiscalYearId: NonEmptyString.optional(),
+});
+
+export const FiscalPeriodCreateSchema = FiscalYearCreateSchema.extend({ fiscalYearId: NonEmptyString });
+export const FiscalPeriodUpdateSchema = FiscalYearUpdateSchema;
+
+export const FiscalPeriodActionSchema = z.strictObject({
   id: NonEmptyString,
-  reason: z.string().trim().min(1).optional(),
+  reason: z.string().trim().min(1).max(500).optional(),
 });
 
 /** Journal entry line */
 export const JournalEntryLineInputSchema = z.strictObject({
+  id: z.string().min(1).max(128).optional(),
   lineNumber: z.coerce.number().int().nonnegative(),
   accountId: NonEmptyString,
   description: z.string().optional(),
@@ -174,15 +194,77 @@ export const JournalEntryIdSchema = z.object({
   id: NonEmptyString,
 });
 
-export const JournalEntryListSchema = ListRequestSchema.extend({
-  status: z.enum(['draft', 'approved', 'posted', 'reversed']).optional(),
-  entryType: z.enum([
-    'general', 'opening', 'sales', 'purchase', 'receipt', 'payment',
-    'adjustment', 'transfer', 'closing', 'reversal',
-  ]).optional(),
-  fromDate: DateString.optional(),
-  toDate: DateString.optional(),
+export const JournalEntryApprovalSchema = JournalEntryIdSchema.extend({
+  expectedVersion: z.number().int().positive(),
+}).strict();
+
+export const journalStatuses = ['draft', 'approved', 'posted', 'reversed'] as const;
+export const journalTypes = ['general', 'opening', 'sales', 'purchase', 'receipt', 'payment',
+  'adjustment', 'transfer', 'closing', 'reversal'] as const;
+export const journalSortFields = ['entryNumber', 'entryDate', 'accountingEffectiveDate',
+  'createdAt', 'postedAt', 'totalDebit', 'totalCredit', 'status', 'entryType'] as const;
+export const journalReversalStates = ['none', 'original', 'pending', 'awaitingPosting', 'effective'] as const;
+
+const JournalQueryDate = z.iso.date();
+const JournalPostingBound = z.union([JournalQueryDate, z.iso.datetime({ offset: true, precision: 3 })]);
+const JournalQueryAmount = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const JournalQueryId = NonEmptyString.max(128);
+const JournalPage = {
+  page: z.number().int().min(1).max(100_000_000).optional(),
+  pageSize: z.number().int().min(1).max(100).optional(),
+};
+const journalRanges = [
+  ['fromDate', 'toDate'], ['effectiveFrom', 'effectiveTo'],
+  ['createdFrom', 'createdTo'],
+  ['minDebit', 'maxDebit'], ['minCredit', 'maxCredit'],
+] as const;
+
+export const JournalEntryListSchema = z.strictObject({
+  ...JournalPage,
+  search: z.string().trim().max(200).refine((value) => !/\p{Cc}/u.test(value), 'Search cannot contain control characters').optional(),
+  sortBy: z.enum(journalSortFields).optional(),
+  sortDir: z.enum(['asc', 'desc']).optional(),
+  status: z.enum(journalStatuses).optional(),
+  entryType: z.enum(journalTypes).optional(),
+  fromDate: JournalQueryDate.optional(),
+  toDate: JournalQueryDate.optional(),
+  effectiveFrom: JournalQueryDate.optional(),
+  effectiveTo: JournalQueryDate.optional(),
+  createdFrom: JournalQueryDate.optional(),
+  createdTo: JournalQueryDate.optional(),
+  postedFrom: JournalPostingBound.optional(),
+  postedTo: JournalPostingBound.optional(),
+  fiscalYearId: JournalQueryId.optional(),
+  fiscalPeriodId: JournalQueryId.optional(),
+  accountId: JournalQueryId.optional(),
+  createdById: JournalQueryId.optional(),
+  approvedById: JournalQueryId.optional(),
+  postedById: JournalQueryId.optional(),
+  reversalState: z.enum(journalReversalStates).optional(),
+  minDebit: JournalQueryAmount.optional(),
+  maxDebit: JournalQueryAmount.optional(),
+  minCredit: JournalQueryAmount.optional(),
+  maxCredit: JournalQueryAmount.optional(),
+}).superRefine((query, context) => {
+  for (const [first, last] of journalRanges) {
+    const start = query[first];
+    const end = query[last];
+    if (start !== undefined && end !== undefined && start > end) {
+      context.addIssue({ code: 'custom', path: [last], message: 'End must be at or after start' });
+    }
+  }
+  if (query.postedFrom && query.postedTo
+    && journalPostingBound(query.postedFrom, 'start') > journalPostingBound(query.postedTo, 'end')) {
+    context.addIssue({ code: 'custom', path: ['postedTo'], message: 'End must be at or after start' });
+  }
 });
+
+export function journalPostingBound(value: string, direction: 'start' | 'end'): string {
+  if (value.length === 10) return `${value}T${direction === 'start' ? '00:00:00.000' : '23:59:59.999'}Z`;
+  return new Date(value).toISOString();
+}
+
+export const JournalAuditListSchema = z.strictObject({ ...JournalPage, id: JournalQueryId });
 
 export const JournalEntryPostSchema = z.strictObject({
   id: NonEmptyString,

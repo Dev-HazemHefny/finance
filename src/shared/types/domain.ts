@@ -106,16 +106,26 @@ export interface JournalEntryDraftInput {
   entryType: 'general' | 'opening' | 'sales' | 'purchase' | 'receipt' | 'payment' | 'adjustment' | 'transfer' | 'closing' | 'reversal';
   referenceNumber?: string;
   description?: string;
-  lines: Array<Omit<JournalEntryLine, 'id' | 'journalEntryId' | 'createdAt'>>;
+  lines: Array<Omit<JournalEntryLine, 'id' | 'journalEntryId' | 'createdAt'> & { id?: Id }>;
 }
 
 /** Fiscal year. */
+export interface DateRange {
+  startDate: string;
+  endDate: string;
+}
+
+export interface CalendarNameAndDates extends DateRange {
+  name: string;
+}
+
 export interface FiscalYear {
   id: Id;
   name: string;
   startDate: string;
   endDate: string;
   status: FiscalYearStatus;
+  createdById?: Id;
   closedById?: Id;
   closedAt?: Timestamp;
   createdAt: Timestamp;
@@ -132,6 +142,23 @@ export interface FiscalPeriod {
   status: PeriodStatus;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export interface FiscalCalendarPeriod extends FiscalPeriod {
+  sequence: number;
+  durationDays: number;
+  hasPostedHistory: boolean;
+  deletionBlock?: 'journals' | 'lifecycle';
+}
+
+export interface FiscalYearCoverage extends DateRange {
+  totalDays: number;
+  coveredDays: number;
+  uncoveredDays: number;
+  coveragePercentage: number;
+  periods: FiscalCalendarPeriod[];
+  missingRanges: DateRange[];
+  status: 'COMPLETE' | 'INCOMPLETE';
 }
 
 /** Customer. */

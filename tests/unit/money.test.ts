@@ -29,6 +29,8 @@ describe('Money value object', () => {
   it('parses exact decimal and Arabic numeric input', () => {
     expect(parseMoney('100.50', 'EGP').amount).toBe(10050);
     expect(parseMoney('١٠٠٫٥٠', 'EGP').amount).toBe(10050);
+    expect(parseMoney('؜-١٬٢٣٤٫٥٠', 'EGP').amount).toBe(-123450);
+    expect(() => parseMoney('١٢٬٣٤٫٥٠', 'EGP')).toThrow(/invalid/i);
     expect(parseMoney('-0.01', 'EGP').amount).toBe(-1);
   });
 
@@ -47,5 +49,11 @@ describe('Money value object', () => {
     const serialized = serializeMoney(parseMoney('90071992547409.91', 'EGP'));
     expect(serialized).toEqual({ amount: '9007199254740991', currency: 'EGP' });
     expect(deserializeMoney(serialized).amount).toBe(9007199254740991);
+  });
+
+  it('formats both signs at the safe-integer boundary with exact cents', () => {
+    expect(createMoney(Number.MAX_SAFE_INTEGER, 'EGP').format()).toMatch(/90,071,992,547,409\.91/);
+    expect(createMoney(-Number.MAX_SAFE_INTEGER, 'EGP').format({ style: 'decimal', useGrouping: false }))
+      .toBe('-90071992547409.91');
   });
 });

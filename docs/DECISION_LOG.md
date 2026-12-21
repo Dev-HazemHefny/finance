@@ -36,3 +36,26 @@
 | Route a reversal requiring approval through a draft | Preserve independent approval and retain exact historical line/account references. |
 | Treat General and Adjustment as the manual Phase 2 types | These are the existing manual editor types. Specialized workflow types are reserved. |
 | Keep default grants stable after first seeding | Retain custom grants and revocations across restarts. |
+
+## R2 Chart of Accounts
+
+| Decision | Reason |
+| --- | --- |
+| Reuse account permissions and the existing audit writer | Main applies current role grants and writes before and after values within the account transaction. |
+| Page roots and direct children and return ancestor paths for matches | A large chart can be navigated and searched with bounded result pages. |
+| Read current account descriptions in historical journals | Stable IDs and original journal amounts are preserved. R6 tracks account code and name snapshots. |
+| Leave descendant activation independent of summary activation | Status changes affect only the selected account. New parent assignment and reactivation verify parent eligibility. |
+| Record template bindings by stable ID | Template retries preserve compatible metadata and intentional edits to account codes. |
+
+## R4 accounting boundaries
+
+| Decision | Rationale |
+| --- | --- |
+| Compose one accounting facade during Main startup | Give the IPC handlers an explicit dependency and keep use cases independent of global connection and session imports. |
+| Keep one journal posting transition | Ordinary posting and automatic reversals apply the same validation, numbering, persistence and audit behavior. |
+| Use a synchronous transaction adapter with immediate writes | Preserve atomic writes and nested SQLite savepoints on the same connection. |
+| Extract a focused SQLite integrity reader | Keep scanner implementation changes independent of transactions that create financial records. |
+
+## Historical retention at the database boundary
+
+R6 adds forward-only migration 0007 and applies stricter validation to new journal calendar writes. The migration stops on broken historical fiscal assignment or unresolved foreign keys for review. Valid historical data is retained as stored. Deactivation is available for referenced users and subsidiary records. [R6 report](remediation/R6_DATABASE_INTEGRITY_REPORT.md)

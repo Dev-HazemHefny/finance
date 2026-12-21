@@ -33,3 +33,6 @@ The 11 December 2026 live audit returned zero production vulnerabilities and 37 
 ## Packaged Windows verification
 
 The final Windows x64 executable reported Run-as-Node and Node-options environment fuses disabled, with embedded ASAR integrity validation and ASAR-only loading enabled. The packaged smoke also verified the actual window preferences and sender checks while exercising native SQLite.
+## Final remediation verification
+
+The authorization inventory covers the current protected channels, including integrity scan cancellation. Main enforces the owning window, session lifetime, live role grants and authorization again before async scan results return. The current production dependency audit is clear. The patched full audit retained one direct moderate development glob advisory with 34 affected package entries and zero high or critical findings. Installed Windows trust and lifecycle remain open. [Authorization matrix](../remediation/PHASE_2_AUTHORIZATION_MATRIX.md) · [Release security](../remediation/R9_SECURITY_RELEASE_REPORT.md)
